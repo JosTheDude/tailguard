@@ -74,12 +74,15 @@ func TestFirewallRules(t *testing.T) {
 }
 
 func TestDefaultRoute(t *testing.T) {
-	gw, iface, err := parseDefaultRoute("Destination Gateway Flags Netif\ndefault link#27 UCSIg utun4\n0/1 utun9 UScg utun9\ndefault 192.168.1.1 UGScIg en0\n")
+	gw, iface, err := parseDefaultRoute("Destination Gateway Flags Netif\ndefault link#27 UCSIg utun4\n0/1 utun9 UScg utun9\ndefault 192.168.1.9 UGScIg en0\ndefault 192.168.1.1 UGScg en0\n")
 	if gw != "192.168.1.1" || iface != "en0" || err != nil {
 		t.Fatal(gw, iface, err)
 	}
 	if _, _, err := parseDefaultRoute("default link#27 UCSg utun4\n"); err == nil {
 		t.Fatal("a tunnel is not a physical route")
+	}
+	if _, _, err := parseDefaultRoute("default 192.168.1.1 UGScIg en0\n"); err == nil {
+		t.Fatal("a scoped route left behind does not mean the Mac is online")
 	}
 }
 

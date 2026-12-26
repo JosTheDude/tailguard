@@ -18,10 +18,13 @@ This installs the real daemon, interrupts the network for up to two minutes, and
 | `tailscaled` reaches Tailscale while everything else is blocked | Pass |
 | Public traffic leaves through Windscribe, and DNS works | Pass |
 | Router DNS stays blocked with Windscribe up | Pass |
+| Tailscale reaches its servers with Windscribe up, and again after a crash | Pass |
 | Killing the daemon with Windscribe up does not expose the home address, and it reconnects | Pass |
 | Turning Windscribe off keeps public traffic blocked | Pass |
 | Quitting restores the internet | Pass |
 | Uninstalling leaves routes, DNS and pf as they were, and no files | Pass |
+
+An ordinary app that binds itself to Wi-Fi can go around Windscribe unless privacy mode is on.
 
 The Windscribe checks ran before anyone had logged in to Tailscale, on a network without IPv6.
 

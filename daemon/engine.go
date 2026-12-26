@@ -107,6 +107,9 @@ func (e *Engine) start() {
 	for _, ip := range e.cfg.Endpoints {
 		run("/sbin/route", "-n", "delete", "-host", ip)
 	}
+	if gw, iface, err := physicalRoute(); err == nil {
+		scopedDefault("delete", gw, iface)
+	}
 	e.apply()
 	mon, err := netmon.New(eventbus.New(), func(string, ...any) {})
 	if err != nil {

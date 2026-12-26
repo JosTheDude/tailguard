@@ -19,11 +19,13 @@ const handshakeStale = 180 * time.Second
 type tunnel struct {
 	dev      *device.Device
 	endpoint netip.Addr
+	gw       string
+	iface    string
 	since    time.Time
 }
 
 func openTunnel(p *Profile, endpoint netip.Addr) (t *tunnel, err error) {
-	gw, _, err := physicalRoute()
+	gw, iface, err := physicalRoute()
 	if err != nil {
 		return nil, err
 	}
@@ -32,7 +34,7 @@ func openTunnel(p *Profile, endpoint netip.Addr) (t *tunnel, err error) {
 		return nil, fmt.Errorf("could not create the tunnel interface: %w", err)
 	}
 	dev := device.NewDevice(nt, conn.NewDefaultBind(), &device.Logger{Verbosef: device.DiscardLogf, Errorf: device.DiscardLogf})
-	t = &tunnel{dev: dev, endpoint: endpoint, since: time.Now()}
+	t = &tunnel{dev: dev, endpoint: endpoint, gw: gw, iface: iface, since: time.Now()}
 	defer func() {
 		if err != nil {
 			t.close()
@@ -56,6 +58,7 @@ func openTunnel(p *Profile, endpoint netip.Addr) (t *tunnel, err error) {
 		cmds = append(cmds, []string{"/sbin/ifconfig", wgTun, "inet6", "fe80::1", "prefixlen", "64", "alias"})
 	}
 	run("/sbin/route", "-n", "delete", "-host", endpoint.String()) // stale route from the previous network
+	scopedDefault("delete", gw, iface)
 	cmds = append(cmds,
 		[]string{"/sbin/ifconfig", wgTun, "up"},
 		[]string{"/sbin/route", "-n", "add", "-host", endpoint.String(), gw},
@@ -72,6 +75,10 @@ func openTunnel(p *Profile, endpoint netip.Addr) (t *tunnel, err error) {
 	}
 	for _, r := range []string{"::/1", "8000::/1"} {
 		cmds = append(cmds, []string{"/sbin/route", "-n", "add", "-inet6", "-net", r, "-interface", wgTun})
+	}
+	// tailscaled binds its sockets to the physical interface, where the /1 routes would hide the default route.
+	if err = scopedDefault("add", gw, iface); err != nil {
+		return t, err
 	}
 	if err = dev.IpcSet(p.uapi(endpoint)); err != nil {
 		return t, fmt.Errorf("WireGuard rejected the profile")
@@ -90,6 +97,7 @@ func openTunnel(p *Profile, endpoint netip.Addr) (t *tunnel, err error) {
 func (t *tunnel) close() {
 	clearDNS()
 	run("/sbin/route", "-n", "delete", "-host", t.endpoint.String())
+	scopedDefault("delete", t.gw, t.iface)
 	t.dev.Close() // destroys the interface, and its routes with it
 }
 
@@ -112,4 +120,10 @@ func parseHandshake(uapi string) time.Time {
 		}
 	}
 	return time.Time{}
+}
+
+// scopedDefault adds or deletes a default route that only sockets bound to iface can use.
+func scopedDefault(op, gw, iface string) error {
+	_, err := run("/sbin/route", "-n", op, "-inet", "-ifscope", iface, "-net", "default", gw)
+	return err
 }

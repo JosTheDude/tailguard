@@ -30,6 +30,7 @@ func runIn(stdin, name string, args ...string) (string, error) {
 }
 
 // physicalRoute returns the Wi-Fi or Ethernet default route. Tunnels use /1 routes, so it stays visible under them.
+// Interface-scoped routes (flag I) are skipped: one is ours, and none means the Mac is online.
 func physicalRoute() (gateway, iface string, err error) {
 	out, err := run("/usr/sbin/netstat", "-rnf", "inet")
 	if err != nil {
@@ -41,7 +42,7 @@ func physicalRoute() (gateway, iface string, err error) {
 func parseDefaultRoute(table string) (gateway, iface string, err error) {
 	for _, line := range strings.Split(table, "\n") {
 		f := strings.Fields(line)
-		if len(f) >= 4 && f[0] == "default" && !strings.HasPrefix(f[3], "utun") {
+		if len(f) >= 4 && f[0] == "default" && !strings.HasPrefix(f[3], "utun") && !strings.Contains(f[2], "I") {
 			if _, err := netip.ParseAddr(f[1]); err == nil {
 				return f[1], f[3], nil
 			}

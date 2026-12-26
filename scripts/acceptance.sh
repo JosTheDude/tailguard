@@ -18,11 +18,14 @@ field() { rpc '{"op":"refresh"}' | jq -rs "map(.status // empty) | last | .$1" }
 until_field() { for _ in {1..${3:-40}}; do [[ $(field $1) == ${~2} ]] && return 0; sleep 0.5; done; return 1 }
 check() { if eval "$2"; then echo "ok    $1"; else echo "FAIL  $1"; FAILED=1; fi }
 egress() { sudo -u "#$SUDO_UID" curl -4 -sm ${1:-5} https://checkip.windscribe.com }
+# Tailscale's own path: its group, bound to the physical interface
+ts_path() { perl -e '$( = 847100; $) = "847100 847100"; exec @ARGV' curl -4 -sfm 5 --interface $IFACE -o /dev/null 'https://controlplane.tailscale.com/key?v=141' }
 lookup() { sudo -u "#$SUDO_UID" dscacheutil -flushcache; sudo -u "#$SUDO_UID" curl -sm 4 -o /dev/null "https://$1" }
 # Routes, resolvers and firewall anchors, without counters or per-host cache entries
 snapshot() { netstat -rnf inet | awk '$1 !~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ {print $1,$2,$4}' | sort; scutil --dns | grep nameserver | sort; pfctl -s rules 2>/dev/null; pfctl -a com.apple/250.Tailguard -s rules 2>/dev/null; pfctl -s info 2>/dev/null | grep -o 'Status: [A-Za-z]*' }
 
 GW=$(netstat -rnf inet | awk '$1=="default" && $4 !~ /utun/ {print $2; exit}')
+IFACE=$(netstat -rnf inet | awk '$1=="default" && $4 !~ /utun/ {print $4; exit}')
 HOME_IP=$(egress); BEFORE=$(snapshot)
 check "baseline has internet" '[[ -n $HOME_IP ]]'
 $D install --uid $SUDO_UID || { kill $FAILSAFE; $D uninstall; exit 1; }
@@ -60,10 +63,12 @@ if [[ -n $PROFILE ]]; then
     else
         echo "skip  no IPv6 leak (this network has no IPv6)"
     fi
+    check "Tailscale reaches its servers with Windscribe up" 'ts_path'
     launchctl kill KILL system/io.github.josthedude.tailguardd
     check "a crash does not leak" '[[ $(egress 2) != $HOME_IP ]]'
     sleep 1
     check "recovers after a crash" 'until_field windscribeUp true 60 && [[ $(egress 8) == *.* && $(egress 8) != $HOME_IP ]]'
+    check "Tailscale still reaches them after a crash" 'ts_path'
     rpc '{"op":"set","key":"windscribe","value":false}' >/dev/null
     check "turning Windscribe off stays blocked" '[[ $(field state) == blocked && -z $(egress 3) ]]'
 fi
