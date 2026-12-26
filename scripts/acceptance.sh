@@ -55,12 +55,15 @@ if [[ -n $PROFILE ]]; then
     check "public web leaves through Windscribe" '[[ -n $VPN_IP && $VPN_IP != $HOME_IP ]]'
     check "system DNS works" 'lookup example.org'
     check "router DNS is still blocked" '! dig +time=2 +tries=1 @$GW example.com >/dev/null 2>&1'
-    check "no IPv6 leak" '! sudo -u "#$SUDO_UID" curl -6 -sm 3 --interface en0 https://api6.ipify.org >/dev/null'
+    if netstat -rnf inet6 | grep -q '^default.* en'; then
+        check "no IPv6 leak" '! sudo -u "#$SUDO_UID" curl -6 -sm 3 --interface en0 https://api6.ipify.org >/dev/null'
+    else
+        echo "skip  no IPv6 leak (this network has no IPv6)"
+    fi
     launchctl kill KILL system/io.github.josthedude.tailguardd
     check "a crash does not leak" '[[ $(egress 2) != $HOME_IP ]]'
     sleep 1
     check "recovers after a crash" 'until_field windscribeUp true 60 && [[ $(egress 8) == *.* && $(egress 8) != $HOME_IP ]]'
-    echo "idle: $(ps axo rss,%cpu,comm | awk '/Tailguard\/tail/{printf "%s %.0f MB %s%% CPU  ", $NF, $1/1024, $2}')"
     rpc '{"op":"set","key":"windscribe","value":false}' >/dev/null
     check "turning Windscribe off stays blocked" '[[ $(field state) == blocked && -z $(egress 3) ]]'
 fi
