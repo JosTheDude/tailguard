@@ -34,7 +34,13 @@ Run the two official apps together and Windscribe's firewall drops your tailnet.
 
 Needs an Apple silicon Mac with macOS 14 or later, a Tailscale account and a Windscribe plan that can generate WireGuard configs.
 
-There is no packaged release yet, so build it. You need [Go](https://go.dev/dl/) and the command line tools (`xcode-select --install`), but not Xcode.
+```sh
+brew install --cask JosTheDude/tap/tailguard
+```
+
+Or download the zip from [Releases](https://github.com/JosTheDude/tailguard/releases). The app is not notarized, so the first time you must allow it in System Settings > Privacy & Security. The Homebrew install does this for you.
+
+To build it yourself you need [Go](https://go.dev/dl/) and the command line tools (`xcode-select --install`), but not Xcode.
 
 ```sh
 git clone https://github.com/JosTheDude/tailguard.git

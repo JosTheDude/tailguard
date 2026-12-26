@@ -37,6 +37,9 @@ These checks ran before anyone had logged in to Tailscale, on a network without 
 | Each tunnel turned off and on while the other stays up | Pass |
 | Windscribe off in privacy mode: SSH works, public web is blocked | Pass |
 | Both recover after `tailguardd` or `tailscaled` is killed | Pass |
+| Both reconnect after a 35-second sleep with the lid closed | Pass |
+| Both reconnect after changing Wi-Fi, with no routes left from the old network | Pass |
+| Both reconnect by themselves after a reboot | Pass |
 | Quitting removes the tunnels, routes and MagicDNS resolver files, and reopening reconnects both | Pass |
 
 ## CPU and memory, with `sudo scripts/idle.sh profile.conf`
@@ -53,5 +56,6 @@ One 30-second run with Windscribe up, `tailscaled` waiting for a login and the a
 
 - [ ] IPv6 leaks, on a network that has IPv6
 - [ ] Approved subnet routes
-- [ ] Sleep and wake, changing Wi-Fi, captive portals, reboot
+- [ ] Sleep longer than a few minutes
+- [ ] Captive portals
 - [ ] CPU on a quiet Mac, and memory and battery against the two official apps
