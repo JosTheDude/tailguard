@@ -26,7 +26,18 @@ This installs the real daemon, interrupts the network for up to two minutes, and
 
 An ordinary app that binds itself to Wi-Fi can go around Windscribe unless privacy mode is on.
 
-The Windscribe checks ran before anyone had logged in to Tailscale, on a network without IPv6.
+These checks ran before anyone had logged in to Tailscale, on a network without IPv6.
+
+## Live, by hand, logged in to a tailnet with both tunnels on
+
+| Check | Result |
+| --- | --- |
+| SSH to a tailnet address, a short name and a full MagicDNS name, with privacy mode off and on | Pass |
+| Public traffic leaves through Windscribe at the same time | Pass |
+| Each tunnel turned off and on while the other stays up | Pass |
+| Windscribe off in privacy mode: SSH works, public web is blocked | Pass |
+| Both recover after `tailguardd` or `tailscaled` is killed | Pass |
+| Quitting removes the tunnels, routes and MagicDNS resolver files, and reopening reconnects both | Pass |
 
 ## CPU and memory, with `sudo scripts/idle.sh profile.conf`
 
@@ -41,7 +52,6 @@ One 30-second run with Windscribe up, `tailscaled` waiting for a login and the a
 ## Not tested yet
 
 - [ ] IPv6 leaks, on a network that has IPv6
-- [ ] SSH to a tailnet address and a MagicDNS name with both tunnels on
 - [ ] Approved subnet routes
 - [ ] Sleep and wake, changing Wi-Fi, captive portals, reboot
 - [ ] CPU on a quiet Mac, and memory and battery against the two official apps
