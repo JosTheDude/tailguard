@@ -1,0 +1,288 @@
+import ServiceManagement
+import SwiftUI
+
+extension Status {
+    var symbol: String {
+        switch state {
+        case "connected": "checkmark.shield.fill"
+        case "partial": "shield.lefthalf.filled"
+        case "reconnecting": "shield"
+        case "blocked": "xmark.shield.fill"
+        default: "shield.slash"
+        }
+    }
+    var title: String {
+        switch state {
+        case "connected": "Connected"
+        case "partial": "Partly connected"
+        case "reconnecting": "Connecting…"
+        case "blocked": "Blocked"
+        default: "Off"
+        }
+    }
+    var detail: String {
+        if !privacyError.isEmpty { return "Privacy mode is not working: \(privacyError)." }
+        switch state {
+        case "connected": return privacyActive ? "Public traffic can only leave through Windscribe." : "Both tunnels are up. Privacy mode is off."
+        case "reconnecting": return privacyActive ? "Public traffic is blocked until Windscribe is up." : "Public traffic may use your normal connection."
+        case "blocked": return "Privacy mode is blocking public traffic because Windscribe is not up."
+        case "partial": return windscribeUp ? "Windscribe is up. The tailnet is not." : tailscaleState == "Running"
+            ? "The tailnet is up. Public traffic uses your normal connection." : "Something needs your attention below."
+        default: return "Your network is untouched."
+        }
+    }
+    var tint: Color {
+        switch state {
+        case "connected": .green
+        case "blocked": .red
+        case "off": .secondary
+        default: .orange
+        }
+    }
+}
+
+struct Popover: View {
+    @ObservedObject var client: Client
+    @State var settings = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if client.helper == .missing {
+                Setup(client: client)
+            } else {
+                Header(client: client)
+                if client.helperOutdated {
+                    Button("Update Helper…") { client.helperCommand("install") }
+                }
+                Divider()
+                if settings {
+                    SettingsPane(client: client)
+                } else {
+                    WindscribeSection(client: client)
+                    Divider()
+                    TailscaleSection(client: client)
+                }
+            }
+            if let error = client.error {
+                Label(error, systemImage: "exclamationmark.triangle").font(.callout).fixedSize(horizontal: false, vertical: true)
+            }
+            Divider()
+            Footer(client: client, settings: $settings)
+        }
+        .padding(14)
+        .frame(width: 320)
+        .onAppear { client.opened() }
+    }
+}
+
+struct Setup: View {
+    @ObservedObject var client: Client
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Set up Tailguard").font(.headline)
+            Text("Tailguard needs a small background helper to manage routes, DNS and the firewall. macOS will ask for an administrator password.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Button("Install Helper…") { client.helperCommand("install") }
+                .buttonStyle(.borderedProminent).disabled(client.busy)
+        }
+    }
+}
+
+struct Header: View {
+    @ObservedObject var client: Client
+    var body: some View {
+        let s = client.status, ready = client.helper == .ready
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: ready ? s.symbol : "shield.slash").font(.title2).foregroundStyle(ready ? s.tint : .secondary)
+                .frame(width: 26).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(ready ? s.title : "Waiting for the helper…").font(.headline)
+                if ready {
+                    Text(s.detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+                if ready && s.state == "blocked" {
+                    Button("Turn Off Privacy Mode") { client.set("privacy", false) }.padding(.top, 4)
+                }
+            }
+            Spacer(minLength: 0)
+            if client.busy { ProgressView().controlSize(.small) }
+        }
+    }
+}
+
+struct Row: View {
+    let title: String
+    let key: String
+    let value: Bool
+    @ObservedObject var client: Client
+    var body: some View {
+        HStack {
+            Text(title)
+            Spacer()
+            Toggle(title, isOn: Binding(get: { value }, set: { client.set(key, $0) }))
+                .toggleStyle(.switch).labelsHidden().controlSize(.small)
+        }
+        .disabled(client.helper != .ready)
+    }
+}
+
+struct Fact: View {
+    let label: String, value: String
+    var body: some View {
+        HStack {
+            Text(label).foregroundStyle(.secondary)
+            Spacer()
+            Text(value).monospacedDigit().textSelection(.enabled).lineLimit(1).truncationMode(.middle)
+        }
+        .font(.callout)
+    }
+}
+
+struct WindscribeSection: View {
+    @ObservedObject var client: Client
+    var body: some View {
+        let s = client.status
+        VStack(alignment: .leading, spacing: 8) {
+            Row(title: "Windscribe", key: "windscribe", value: s.windscribe, client: client).font(.headline)
+            if s.profiles.isEmpty {
+                Button("Import Profile…") { client.importProfiles() }.disabled(client.helper != .ready)
+            } else {
+                HStack {
+                    Text("Location").foregroundStyle(.secondary)
+                    Spacer()
+                    Menu(s.active.isEmpty ? "Choose…" : s.active) {
+                        ForEach(s.profiles, id: \.self) { name in
+                            Button(name) { client.send("profile", name: name) }
+                        }
+                        Divider()
+                        Button("Import Profile…") { client.importProfiles() }
+                    }
+                    .fixedSize()
+                }
+                .font(.callout)
+            }
+            if s.windscribeUp { Fact(label: "Public IP", value: client.publicIP ?? "Checking…") }
+            if s.windscribe && !s.windscribeError.isEmpty {
+                Text(s.windscribeError.sentence).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
+struct TailscaleSection: View {
+    @ObservedObject var client: Client
+    var body: some View {
+        let s = client.status
+        VStack(alignment: .leading, spacing: 8) {
+            Row(title: "Tailscale", key: "tailscale", value: s.tailscale, client: client).font(.headline)
+            if !s.tailscaleError.isEmpty {
+                Text(s.tailscaleError.sentence).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            switch s.tailscaleState {
+            case "Running":
+                Fact(label: "Tailnet", value: s.tailnet)
+                Fact(label: "This Mac", value: s.selfIP)
+                if s.devices.count > 6 {
+                    ScrollView { DeviceList(client: client) }.frame(height: 156)
+                } else {
+                    DeviceList(client: client)
+                }
+            case "NeedsLogin": Button("Log In…") { client.login() }
+            case "NeedsMachineAuth":
+                Text("An admin needs to approve this Mac.").font(.callout).foregroundStyle(.secondary)
+            case "": EmptyView()
+            default: Text("Starting…").font(.callout).foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+struct DeviceList: View {
+    @ObservedObject var client: Client
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(client.status.devices, id: \.self) { d in
+                HStack(spacing: 8) {
+                    Image(systemName: d.online ? "circle.fill" : "circle").font(.system(size: 7))
+                        .foregroundStyle(d.online ? .green : .secondary).accessibilityLabel(d.online ? "Online" : "Offline")
+                    Text(d.name).lineLimit(1).foregroundStyle(d.online ? .primary : .secondary)
+                    Spacer()
+                    Menu {
+                        Button("Copy \(d.ip)") { client.copy(d.ip) }
+                        Button("Copy \(d.host)") { client.copy(d.host) }
+                    } label: { Image(systemName: "doc.on.doc") }
+                        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                        .accessibilityLabel("Copy address of \(d.name)")
+                }
+                .font(.callout)
+            }
+        }
+    }
+}
+
+struct SettingsPane: View {
+    @ObservedObject var client: Client
+    @State private var atLogin = SMAppService.mainApp.status == .enabled
+
+    var body: some View {
+        let s = client.status
+        VStack(alignment: .leading, spacing: 10) {
+            Row(title: "Privacy mode", key: "privacy", value: s.privacy, client: client)
+            Text("Blocks public traffic whenever Windscribe is not up, even if you turned Windscribe off.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Row(title: "Allow local network in privacy mode", key: "lan", value: s.lan, client: client)
+            Row(title: "Reconnect automatically", key: "reconnect", value: s.reconnect, client: client)
+            HStack {
+                Text("Open at login")
+                Spacer()
+                Toggle("Open at login", isOn: $atLogin).toggleStyle(.switch).labelsHidden().controlSize(.small)
+                    .onChange(of: atLogin) { _, on in
+                        do { if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() } }
+                        catch { client.error = error.localizedDescription }
+                    }
+            }
+            Divider()
+            HStack {
+                Text("Profiles").font(.headline)
+                Spacer()
+                Button("Import…") { client.importProfiles() }
+            }
+            ForEach(s.profiles, id: \.self) { name in
+                HStack {
+                    Text(name).lineLimit(1)
+                    Spacer()
+                    Button { client.send("delete", name: name) } label: { Image(systemName: "trash") }
+                        .buttonStyle(.borderless).accessibilityLabel("Delete \(name)")
+                }
+                .font(.callout)
+            }
+        }
+    }
+}
+
+struct Footer: View {
+    @ObservedObject var client: Client
+    @Binding var settings: Bool
+    var body: some View {
+        HStack {
+            if client.helper != .missing {
+                Button(settings ? "Done" : "Settings") { settings.toggle() }
+                Menu("Diagnostics") {
+                    Button("Copy Redacted Report") { client.send("diagnostics") }
+                    Button("Reconnect") { client.send("reconnect") }
+                    Divider()
+                    Button("Reset Networking") { client.send("reset") }
+                    Button("Uninstall Helper…") { client.helperCommand("uninstall") }
+                }
+                .fixedSize()
+            }
+            Spacer()
+            Button("Quit") { client.quit() }.keyboardShortcut("q")
+        }
+        .controlSize(.small)
+    }
+}
+
+extension String {
+    var sentence: String { prefix(1).uppercased() + dropFirst() + (hasSuffix(".") ? "" : ".") }
+}

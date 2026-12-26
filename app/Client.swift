@@ -1,0 +1,205 @@
+import AppKit
+import Network
+import OSLog
+
+struct Device: Codable, Hashable {
+    var name = "", host = "", ip = ""
+    var online = false
+}
+
+/// Mirrors `Status` in daemon/engine.go.
+struct Status: Codable, Equatable {
+    var version = "", state = "off"
+    var windscribe = false, windscribeUp = false, windscribeError = ""
+    var tailscale = false, tailscaleState = "", tailscaleError = "", tailnet = "", selfIP = "", loginURL = ""
+    var devices: [Device] = []
+    var privacy = false, privacyActive = false, privacyError = ""
+    var lan = false, reconnect = false
+    var profiles: [String] = [], active = ""
+}
+
+private struct Request: Encodable {
+    var op: String
+    var key = "", value = false, name = "", config = ""
+}
+
+private struct Reply: Decodable {
+    var status: Status?
+    var diagnostics, error, done: String?
+}
+
+/// Talks to tailguardd over its Unix socket. The daemon pushes changes, so nothing here polls.
+@MainActor final class Client: ObservableObject {
+    enum Helper { case missing, connecting, ready }
+
+    @Published var status = Status()
+    @Published var helper = Helper.connecting
+    @Published var error: String?
+    @Published var publicIP: String?
+    @Published var busy = false
+
+    private let log = Logger(subsystem: "io.github.josthedude.Tailguard", category: "client")
+    private var connection: NWConnection?
+    private var buffer = Data()
+    private var openLogin = false
+    private var lookup: Task<Void, Never>?
+
+    static let bundledVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
+    var helperOutdated: Bool { helper == .ready && status.version != Self.bundledVersion }
+
+    func connect() {
+        guard connection == nil else { return }
+        guard FileManager.default.fileExists(atPath: "/Library/LaunchDaemons/io.github.josthedude.tailguardd.plist") else {
+            helper = .missing
+            return
+        }
+        helper = .connecting
+        let c = NWConnection(to: .unix(path: "/var/run/tailguard/tailguardd.sock"), using: .tcp)
+        connection = c
+        buffer = Data()
+        c.stateUpdateHandler = { [weak self] state in
+            MainActor.assumeIsolated {
+                switch state {
+                case .ready: self?.send("resume")
+                case .waiting, .failed: self?.dropped(c)
+                default: break
+                }
+            }
+        }
+        receive(c)
+        c.start(queue: .main)
+    }
+
+    private func dropped(_ c: NWConnection) {
+        guard connection === c else { return }
+        c.cancel()
+        connection = nil
+        helper = .connecting
+        log.info("helper connection lost, retrying")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.connect() }
+    }
+
+    private func receive(_ c: NWConnection) {
+        c.receive(minimumIncompleteLength: 1, maximumLength: 1 << 20) { [weak self] data, _, ended, error in
+            MainActor.assumeIsolated {
+                guard let self, self.connection === c else { return }
+                self.buffer.append(data ?? Data())
+                while let end = self.buffer.firstIndex(of: 10) {
+                    let line = self.buffer[..<end]
+                    self.buffer = Data(self.buffer[(end + 1)...])
+                    do { self.handle(try JSONDecoder().decode(Reply.self, from: line)) }
+                    catch { self.log.error("unreadable reply from helper") }
+                }
+                if ended || error != nil { self.dropped(c) } else { self.receive(c) }
+            }
+        }
+    }
+
+    private func handle(_ reply: Reply) {
+        if let s = reply.status {
+            let wasUp = status.windscribeUp, wasActive = status.active
+            status = s
+            helper = .ready
+            if s.windscribeUp != wasUp || s.active != wasActive { checkIP() }
+            if openLogin, let url = URL(string: s.loginURL), url.scheme == "https" {
+                openLogin = false
+                NSWorkspace.shared.open(url)
+            }
+        }
+        if let text = reply.diagnostics { copy(text) }
+        if let done = reply.done {
+            busy = false
+            if done != "refresh" && done != "resume" { error = reply.error }
+            if done == "pause" { NSApp.terminate(nil) }
+        }
+    }
+
+    func send(_ op: String, key: String = "", value: Bool = false, name: String = "", config: String = "") {
+        guard let connection, let data = try? JSONEncoder().encode(Request(op: op, key: key, value: value, name: name, config: config))
+        else { return }
+        busy = op != "refresh"
+        connection.send(content: data + [10], completion: .idempotent)
+    }
+
+    func set(_ key: String, _ value: Bool) { send("set", key: key, value: value) }
+
+    func opened() {
+        connect()
+        send("refresh")
+        checkIP()
+    }
+
+    func login() {
+        openLogin = true
+        send("login")
+    }
+
+    /// Quitting puts the network back first. If the helper is gone there is nothing to wait for.
+    func quit() {
+        if helper == .ready { send("pause") } else { NSApp.terminate(nil) }
+    }
+
+    /// Asks a Windscribe server which address this Mac really appears from, over the same route every other app uses.
+    func checkIP() {
+        lookup?.cancel()
+        publicIP = nil
+        guard status.windscribeUp else { return }
+        lookup = Task {
+            let config = URLSessionConfiguration.ephemeral // no reused connection from before the tunnel came up
+            config.timeoutIntervalForRequest = 8
+            guard let (data, _) = try? await URLSession(configuration: config).data(from: URL(string: "https://checkip.windscribe.com")!),
+                  let ip = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  IPv4Address(ip) != nil || IPv6Address(ip) != nil, !Task.isCancelled else { return }
+            publicIP = ip
+        }
+    }
+
+    func importProfiles() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.message = "Choose WireGuard configs from Windscribe's config generator."
+        NSApp.activate(ignoringOtherApps: true)
+        guard panel.runModal() == .OK else { return }
+        for url in panel.urls {
+            guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size < 16384,
+                  let text = try? String(contentsOf: url, encoding: .utf8) else {
+                error = "\(url.lastPathComponent) is not a WireGuard config."
+                continue
+            }
+            send("import", name: url.deletingPathExtension().lastPathComponent, config: text)
+        }
+    }
+
+    /// Runs the bundled helper's own install or uninstall command behind the standard macOS admin prompt.
+    func helperCommand(_ command: String) {
+        let script = """
+        on run argv
+            do shell script (quoted form of item 1 of argv) & " \(command) --uid " & (item 2 of argv) with administrator privileges
+        end run
+        """
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        p.arguments = ["-e", script, Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/tailguardd").path, String(getuid())]
+        let pipe = Pipe()
+        p.standardError = pipe
+        busy = true
+        p.terminationHandler = { p in
+            let message = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            let failed = p.terminationStatus != 0
+            DispatchQueue.main.async {
+                self.busy = false
+                self.error = failed && !message.contains("-128") ? message : nil // -128: cancelled
+                self.connection?.cancel()
+                self.connection = nil
+                self.status = Status()
+                self.connect()
+            }
+        }
+        do { try p.run() } catch { busy = false; self.error = error.localizedDescription }
+    }
+
+    func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+}

@@ -1,0 +1,47 @@
+// Renders the popover with sample data, for checking layout and for docs/. Run scripts/snapshot.sh.
+import SwiftUI
+
+@main @MainActor struct Snapshot {
+    static func main() {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        var up = Status()
+        up.version = Client.bundledVersion
+        up.state = "connected"
+        up.windscribe = true; up.windscribeUp = true
+        up.tailscale = true; up.tailscaleState = "Running"; up.tailnet = "example.com"; up.selfIP = "100.101.102.103"
+        up.privacy = true; up.privacyActive = true; up.lan = true; up.reconnect = true
+        up.profiles = ["New York", "Toronto"]; up.active = "New York"
+        up.devices = [Device(name: "homelab", host: "homelab.example.ts.net", ip: "100.64.1.2", online: true),
+                      Device(name: "nas", host: "nas.example.ts.net", ip: "100.64.1.3", online: true),
+                      Device(name: "old-laptop", host: "old-laptop.example.ts.net", ip: "100.64.1.4")]
+        var blocked = up
+        blocked.state = "blocked"; blocked.windscribeUp = false; blocked.windscribeError = "the VPN server is not responding"
+        var fresh = Status()
+        fresh.version = Client.bundledVersion; fresh.tailscale = true; fresh.tailscaleState = "NeedsLogin"; fresh.state = "partial"
+        let out = CommandLine.arguments[1]
+        for (name, status, settings, dark) in [("connected", up, false, false), ("connected-dark", up, false, true),
+                                               ("blocked", blocked, false, true), ("first-run", fresh, false, false), ("settings", up, true, false)] {
+            let client = Client()
+            client.status = status
+            client.helper = .ready
+            client.publicIP = "203.0.113.24"
+            let view = NSHostingView(rootView: Popover(client: client, settings: settings).background(Color(nsColor: .windowBackgroundColor))
+            view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            view.frame.size = view.fittingSize
+            let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
+            window.appearance = view.appearance
+            window.contentView = view
+            RunLoop.main.run(until: .now + 0.4)
+            client.status = status; client.helper = .ready; client.publicIP = "203.0.113.24"
+            RunLoop.main.run(until: .now + 0.2)
+            view.frame.size = view.fittingSize
+            let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(view.bounds.width * 2), pixelsHigh: Int(view.bounds.height * 2),
+                                       bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                       colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+            rep.size = view.bounds.size
+            view.cacheDisplay(in: view.bounds, to: rep)
+            try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: "\(out)/\(name).png"))
+        }
+    }
+}

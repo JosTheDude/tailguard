@@ -1,0 +1,434 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"maps"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"tailscale.com/net/netmon"
+	"tailscale.com/util/eventbus"
+)
+
+// Config is what the user asked for. It is saved root-only because profiles contain keys.
+type Config struct {
+	Windscribe bool
+	Tailscale  bool
+	Privacy    bool
+	LAN        bool
+	Reconnect  bool
+	Paused     bool // the app was quit: leave the network alone until it is opened again
+	Active     string
+	Profiles   map[string]*Profile
+	Endpoints  map[string]string // last known server addresses, for when lookups fail
+}
+
+// Status is everything the app may see. It never contains keys.
+type Status struct {
+	Version         string   `json:"version"`
+	State           string   `json:"state"` // off, connected, partial, reconnecting, blocked
+	Windscribe      bool     `json:"windscribe"`
+	WindscribeUp    bool     `json:"windscribeUp"`
+	WindscribeError string   `json:"windscribeError"`
+	Tailscale       bool     `json:"tailscale"`
+	TailscaleState  string   `json:"tailscaleState"`
+	TailscaleError  string   `json:"tailscaleError"`
+	Tailnet         string   `json:"tailnet"`
+	SelfIP          string   `json:"selfIP"`
+	LoginURL        string   `json:"loginURL"`
+	Devices         []Device `json:"devices"`
+	Privacy         bool     `json:"privacy"`
+	PrivacyActive   bool     `json:"privacyActive"`
+	PrivacyError    string   `json:"privacyError"`
+	LAN             bool     `json:"lan"`
+	Reconnect       bool     `json:"reconnect"`
+	Profiles        []string `json:"profiles"`
+	Active          string   `json:"active"`
+}
+
+type Engine struct {
+	mu       sync.Mutex // held for every change, so routes, DNS and pf only ever have one writer
+	cfg      Config
+	tun      *tunnel
+	ts       *tailnet
+	loaded   string // the pf rules in force
+	pfErr    error
+	wgErr    error
+	tsErr    error
+	failures int
+	network  string // the network last tried, so our own interface changes do not look like new ones
+	timer    *time.Timer
+	publish  func(Status)
+}
+
+func newEngine(publish func(Status)) *Engine {
+	e := &Engine{publish: publish, cfg: Config{Reconnect: true, LAN: true}}
+	if b, err := os.ReadFile(configPath); err == nil {
+		if err := json.Unmarshal(b, &e.cfg); err != nil {
+			log.Printf("config unreadable, starting fresh: %v", err)
+		}
+	}
+	if e.cfg.Profiles == nil {
+		e.cfg.Profiles = map[string]*Profile{}
+	}
+	if e.cfg.Endpoints == nil {
+		e.cfg.Endpoints = map[string]string{}
+	}
+	e.timer = time.AfterFunc(time.Hour, e.tick)
+	e.timer.Stop()
+	return e
+}
+
+func (e *Engine) save() error {
+	b, err := json.Marshal(e.cfg)
+	if err != nil {
+		return err
+	}
+	tmp := configPath + ".tmp"
+	if err := os.WriteFile(tmp, b, 0600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, configPath)
+}
+
+func (e *Engine) start() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	clearDNS() // left behind if we crashed
+	for _, ip := range e.cfg.Endpoints {
+		run("/sbin/route", "-n", "delete", "-host", ip)
+	}
+	e.apply()
+	mon, err := netmon.New(eventbus.New(), func(string, ...any) {})
+	if err != nil {
+		log.Printf("network monitor: %v", err)
+		return
+	}
+	mon.RegisterChangeCallback(func(d *netmon.ChangeDelta) { e.networkChanged(d.TimeJumped()) })
+	mon.Start()
+}
+
+// change edits the config, saves it, then makes the system match.
+func (e *Engine) change(edit func(*Config) error) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if err := edit(&e.cfg); err != nil {
+		return err
+	}
+	if err := e.save(); err != nil {
+		return err
+	}
+	e.failures = 0
+	e.apply()
+	return nil
+}
+
+// apply makes the system match the config. Order matters: block first, unblock last.
+func (e *Engine) apply() {
+	c := &e.cfg
+	privacy := c.Privacy && !c.Paused
+	if privacy {
+		e.guard()
+	}
+	if c.Windscribe && !c.Paused {
+		if e.tun == nil {
+			e.connect()
+		}
+	} else {
+		e.disconnect()
+		e.wgErr = nil
+	}
+	if c.Tailscale && !c.Paused {
+		if e.ts == nil {
+			e.startTailscale()
+		}
+	} else if e.ts != nil {
+		e.ts.stop()
+		e.ts = nil
+	}
+	if !privacy {
+		pfDisable()
+		e.loaded, e.pfErr = "", nil
+	}
+	e.report()
+}
+
+func (e *Engine) guard() {
+	rules := pfRules(e.cfg.LAN)
+	if e.loaded == rules && pfCheck() == nil {
+		e.pfErr = nil
+		return
+	}
+	e.pfErr = pfEnable(e.cfg.LAN)
+	e.loaded = rules
+	if e.pfErr != nil {
+		log.Printf("privacy mode: %v", e.pfErr)
+	}
+}
+
+func (e *Engine) startTailscale() {
+	e.tsErr = nil
+	if o := otherVPN(); o != "" {
+		e.tsErr = fmt.Errorf("another VPN is using %s. Quit it, then reconnect", o)
+		return
+	}
+	var err error
+	e.ts, err = startTailnet(filepath.Join(home, "tailscaled"), filepath.Join(stateDir, "tailscale"), tsSocket, tsTun, e.refresh, func() {
+		time.Sleep(3 * time.Second)
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		if e.ts != nil {
+			select {
+			case <-e.ts.done:
+				e.ts = nil
+				e.apply()
+			default:
+			}
+		}
+	})
+	e.tsErr = err
+}
+
+func (e *Engine) connect() {
+	e.wgErr = e.open()
+	if e.wgErr != nil {
+		log.Printf("windscribe: %v", e.wgErr)
+		e.retry()
+		return
+	}
+	e.timer.Reset(500 * time.Millisecond)
+}
+
+func (e *Engine) open() error {
+	p := e.cfg.Profiles[e.cfg.Active]
+	if p == nil {
+		return errors.New("import a Windscribe profile first")
+	}
+	if o := otherVPN(); o != "" {
+		return fmt.Errorf("another VPN is using %s. Quit it, then reconnect", o)
+	}
+	gw, iface, err := physicalRoute()
+	if err != nil {
+		return err
+	}
+	e.network = gw + iface
+	ip, err := resolveEndpoint(p.Host)
+	if err != nil {
+		var perr error
+		if ip, perr = netip.ParseAddr(e.cfg.Endpoints[p.Host]); perr != nil {
+			return err
+		}
+	} else if e.cfg.Endpoints[p.Host] != ip.String() {
+		e.cfg.Endpoints[p.Host] = ip.String()
+		if err := e.save(); err != nil {
+			return err
+		}
+	}
+	e.tun, err = openTunnel(p, ip)
+	return err
+}
+
+func (e *Engine) disconnect() {
+	e.timer.Stop()
+	if e.tun != nil {
+		e.tun.close()
+		e.tun = nil
+	}
+}
+
+// retry backs off from 5 seconds to 5 minutes. With no network at all it waits for one instead.
+func (e *Engine) retry() {
+	if _, _, err := physicalRoute(); err != nil || !e.cfg.Reconnect || e.cfg.Profiles[e.cfg.Active] == nil {
+		return
+	}
+	e.timer.Reset(min(5*time.Second<<min(e.failures, 6), 5*time.Minute))
+	e.failures++
+}
+
+// tick checks the tunnel: quickly while connecting, then once per handshake lifetime.
+func (e *Engine) tick() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !e.cfg.Windscribe || e.cfg.Paused {
+		return
+	}
+	if e.cfg.Privacy {
+		e.guard()
+	}
+	if e.tun == nil {
+		e.connect()
+		e.report()
+		return
+	}
+	hs := e.tun.handshake()
+	switch {
+	case time.Since(hs) < handshakeStale:
+		e.failures, e.wgErr = 0, nil
+		e.timer.Reset(time.Until(hs.Add(handshakeStale + time.Second)))
+	case hs.IsZero() && time.Since(e.tun.since) < 15*time.Second:
+		e.timer.Reset(500 * time.Millisecond)
+		return // nothing new to report yet
+	default:
+		// In privacy mode pf keeps blocking while the tunnel is down.
+		e.disconnect()
+		e.wgErr = errors.New("the VPN server is not responding")
+		e.retry()
+	}
+	e.report()
+}
+
+func (e *Engine) networkChanged(woke bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !e.cfg.Windscribe || e.cfg.Paused {
+		return
+	}
+	gw, iface, err := physicalRoute()
+	switch {
+	case err != nil:
+		e.disconnect()
+		e.wgErr, e.network = err, ""
+	case e.network != gw+iface && (e.tun != nil || e.cfg.Reconnect):
+		e.disconnect()
+		e.failures = 0
+		e.connect()
+	case woke && e.tun != nil:
+		e.timer.Reset(time.Second)
+		return
+	default:
+		return
+	}
+	e.report()
+}
+
+func (e *Engine) reconnect() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.disconnect()
+	if e.ts != nil {
+		e.ts.stop()
+		e.ts = nil
+	}
+	e.failures = 0
+	e.apply()
+}
+
+func (e *Engine) refresh() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.cfg.Privacy && !e.cfg.Paused {
+		e.guard()
+	}
+	e.report()
+}
+
+func (e *Engine) login() error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.ts == nil {
+		return errors.New("turn Tailscale on first")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return e.ts.login(ctx)
+}
+
+// shutdown releases what we own. On a plain restart privacy mode keeps blocking, so there is no gap.
+func (e *Engine) shutdown() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.disconnect()
+	if e.ts != nil {
+		e.ts.stop()
+	}
+	if !e.cfg.Privacy || e.cfg.Paused {
+		pfDisable()
+	}
+}
+
+func (e *Engine) report() { e.publish(e.status()) }
+
+func (e *Engine) status() Status {
+	c := e.cfg
+	s := Status{
+		Version: version, Windscribe: c.Windscribe, Tailscale: c.Tailscale, Privacy: c.Privacy, LAN: c.LAN,
+		Reconnect: c.Reconnect, Active: c.Active, Profiles: slices.Sorted(maps.Keys(c.Profiles)), Devices: []Device{},
+		WindscribeError: text(e.wgErr), TailscaleError: text(e.tsErr), PrivacyError: text(e.pfErr),
+		PrivacyActive: c.Privacy && !c.Paused && e.loaded != "" && e.pfErr == nil,
+	}
+	if s.Profiles == nil {
+		s.Profiles = []string{}
+	}
+	s.WindscribeUp = e.tun != nil && time.Since(e.tun.handshake()) < handshakeStale
+	if e.ts != nil {
+		s.TailscaleState = "Starting"
+		if st, err := e.ts.status(); err == nil {
+			s.TailscaleState, s.LoginURL, s.Devices = st.BackendState, st.AuthURL, devices(st)
+			if len(st.TailscaleIPs) > 0 {
+				s.SelfIP = st.TailscaleIPs[0].String()
+			}
+			if st.CurrentTailnet != nil {
+				s.Tailnet = st.CurrentTailnet.Name
+			}
+		}
+	}
+	s.State = overall(s, c.Reconnect && c.Profiles[c.Active] != nil)
+	return s
+}
+
+// overall reduces both tunnels to one word. It only trusts handshakes, tailscaled's own state and a live pf check.
+func overall(s Status, retrying bool) string {
+	tsUp := s.TailscaleState == "Running"
+	switch {
+	case s.Privacy && !s.WindscribeUp && !(s.Windscribe && retrying):
+		return "blocked"
+	case s.Windscribe && !s.WindscribeUp && retrying:
+		return "reconnecting"
+	case s.WindscribeUp && tsUp && (!s.Privacy || s.PrivacyActive):
+		return "connected"
+	case s.WindscribeUp || tsUp:
+		return "partial"
+	case s.Tailscale && s.TailscaleState == "Starting":
+		return "reconnecting"
+	case s.Windscribe || s.Tailscale:
+		return "partial"
+	}
+	return "off"
+}
+
+func (e *Engine) diagnostics() string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	s := e.status()
+	s.Devices, s.Tailnet, s.LoginURL, s.Active, s.Profiles = nil, "", "", "", nil
+	js, _ := json.MarshalIndent(s, "", "  ")
+	var b strings.Builder
+	fmt.Fprintf(&b, "Tailguard %s\n%s\n", version, js)
+	for _, c := range [][]string{
+		{"/usr/bin/sw_vers"},
+		{"/usr/sbin/netstat", "-rn"},
+		{"/usr/sbin/scutil", "--dns"},
+		{"/sbin/pfctl", "-s", "info"},
+		{"/sbin/pfctl", "-a", pfAnchor, "-s", "rules"},
+	} {
+		out, _ := run(c[0], c[1:]...)
+		fmt.Fprintf(&b, "\n$ %s\n%s", strings.Join(c, " "), out)
+	}
+	return redact(b.String())
+}
+
+func text(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}

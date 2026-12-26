@@ -1,0 +1,124 @@
+package main
+
+import (
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+	"time"
+)
+
+const key = "yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk="
+
+const good = `[Interface]
+PrivateKey = ` + key + `
+Address = 100.90.1.2/32
+DNS = 10.255.255.2
+
+[Peer]
+PublicKey = ` + key + `
+AllowedIPs = 0.0.0.0/0, ::/0
+Endpoint = nyc-1-wg.example.com:443
+PresharedKey = ` + key + `
+`
+
+func TestParseProfile(t *testing.T) {
+	p, err := parseProfile(good)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Host != "nyc-1-wg.example.com" || p.Port != 443 || p.Keepalive != 25 || len(p.AllowedIPs) != 2 {
+		t.Fatalf("parsed wrong: %+v", p)
+	}
+	for name, cfg := range map[string]string{
+		"hook":        strings.Replace(good, "DNS =", "PostUp = rm -rf /\nDNS =", 1),
+		"split route": strings.Replace(good, "0.0.0.0/0", "10.0.0.0/8", 1),
+		"no dns":      strings.Replace(good, "DNS = 10.255.255.2", "", 1),
+		"short key":   strings.Replace(good, key, "AAAA", 1),
+		"two peers":   good + "[Peer]\n",
+		"uapi inject": strings.Replace(good, "nyc-1-wg.example.com:443", "x:443\nprivate_key=00", 1),
+		"empty":       "",
+	} {
+		_, err := parseProfile(cfg)
+		if err == nil {
+			t.Errorf("%s: accepted", name)
+		} else if strings.Contains(err.Error(), key) {
+			t.Errorf("%s: error leaks a key", name)
+		}
+	}
+}
+
+func TestFirewallRules(t *testing.T) {
+	for _, lan := range []bool{true, false} {
+		rules := pfRules(lan)
+		if !strings.HasSuffix(rules, "block return out quick all\n") {
+			t.Error("rules must end by blocking everything")
+		}
+		if strings.Contains(rules, "192.168") != lan {
+			t.Errorf("lan=%v not respected", lan)
+		}
+		if lan && strings.Index(rules, "port { 53, 853 }") > strings.Index(rules, "192.168") {
+			t.Error("DNS to the router must be blocked before LAN is allowed")
+		}
+		for _, l := range strings.Split(strings.TrimSpace(rules), "\n") {
+			if strings.HasPrefix(l, "pass") && !strings.HasSuffix(l, "no state") {
+				t.Errorf("stateful rule could leak after the tunnel drops: %s", l)
+			}
+		}
+		f := t.TempDir() + "/pf.conf"
+		os.WriteFile(f, []byte(rules), 0600)
+		if out, err := exec.Command("/sbin/pfctl", "-n", "-f", f).CombinedOutput(); err != nil {
+			t.Errorf("pfctl rejects the rules: %s", out)
+		}
+	}
+}
+
+func TestDefaultRoute(t *testing.T) {
+	gw, iface, err := parseDefaultRoute("Destination Gateway Flags Netif\ndefault link#27 UCSIg utun4\n0/1 utun9 UScg utun9\ndefault 192.168.1.1 UGScIg en0\n")
+	if gw != "192.168.1.1" || iface != "en0" || err != nil {
+		t.Fatal(gw, iface, err)
+	}
+	if _, _, err := parseDefaultRoute("default link#27 UCSg utun4\n"); err == nil {
+		t.Fatal("a tunnel is not a physical route")
+	}
+}
+
+func TestOverall(t *testing.T) {
+	for _, c := range []struct {
+		want  string
+		retry bool
+		s     Status
+	}{
+		{"off", true, Status{}},
+		{"blocked", true, Status{Privacy: true}},
+		{"blocked", false, Status{Privacy: true, Windscribe: true}},
+		{"blocked", true, Status{Privacy: true, Tailscale: true, TailscaleState: "Running"}},
+		{"reconnecting", true, Status{Windscribe: true, Privacy: true}},
+		{"partial", true, Status{Windscribe: true, WindscribeUp: true}},
+		{"partial", true, Status{Tailscale: true, TailscaleState: "NeedsLogin"}},
+		{"connected", true, Status{WindscribeUp: true, TailscaleState: "Running"}},
+		{"partial", true, Status{WindscribeUp: true, TailscaleState: "Running", Privacy: true}}, // pf check failed
+		{"connected", true, Status{WindscribeUp: true, TailscaleState: "Running", Privacy: true, PrivacyActive: true}},
+	} {
+		if got := overall(c.s, c.retry); got != c.want {
+			t.Errorf("got %s, want %s for %+v", got, c.want, c.s)
+		}
+	}
+}
+
+func TestRedact(t *testing.T) {
+	in := "8.8.4.4 100.90.1.2 100.64.0.0/10 192.168.1.1 100.100.100.100 host.tail1234.ts.net 2606:4700::1111 fd7a:115c:a1e0::1 fe80::1 a1:b2:c3:d4:e5:f6 128.0.0.0/1 127.0.0.1"
+	want := "<public-ip> <tailnet-ip> 100.64.0.0/10 192.168.1.1 100.100.100.100 <tailnet>.ts.net <ipv6> <ipv6> fe80::1 <mac> 128.0.0.0/1 127.0.0.1"
+	if got := redact(in); got != want {
+		t.Errorf("\n got %s\nwant %s", got, want)
+	}
+}
+
+func TestParseHandshake(t *testing.T) {
+	if !parseHandshake("last_handshake_time_sec=0\n").IsZero() {
+		t.Error("0 means never")
+	}
+	if got := parseHandshake("public_key=ab\nlast_handshake_time_sec=1700000000\n"); !got.Equal(time.Unix(1700000000, 0)) {
+		t.Error(got)
+	}
+}

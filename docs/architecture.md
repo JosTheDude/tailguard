@@ -1,0 +1,52 @@
+# Architecture
+
+## Why not just run both apps?
+
+That was tested first, on macOS 26.7 with Windscribe 2.26.9 and the standalone Tailscale 1.102.4:
+
+| Windscribe firewall | Public traffic | Tailnet |
+| --- | --- | --- |
+| Off | Through Windscribe | Works, but nothing blocks a leak if the VPN drops |
+| On | Through Windscribe at first, then failed after the firewall was toggled | Unreachable by address and by name |
+
+Windscribe's firewall allows its own tunnel, its own server and private LAN ranges. It has no rule for `100.64.0.0/10` or for Tailscale's own connections, so both are dropped.
+
+A Network Extension that carries both tunnels would need an Apple-granted entitlement and a paid signing identity. Two ordinary `utun` interfaces with a single owner for routes, DNS and pf need neither.
+
+## Pieces
+
+| Piece | Runs as | Job |
+| --- | --- | --- |
+| `Tailguard.app` | You | Shows status and sends requests. Has no privileges |
+| `tailguardd` | root, launchd | Only writer of routes, DNS and pf. Runs WireGuard in-process |
+| `tailscaled` | root, child of `tailguardd` | Upstream Tailscale, built with unused features left out |
+
+The app and daemon exchange one JSON object per line over `/var/run/tailguard/tailguardd.sock`, which only the installing user can open. `daemon/server.go` is the whole interface.
+
+## Routes
+
+- Windscribe: `0.0.0.0/1`, `128.0.0.0/1`, `::/1` and `8000::/1` on `utun8471`. The real default route is untouched, which is how both engines find Wi-Fi or Ethernet.
+- The Windscribe server gets a host route through the physical gateway, so the tunnel never routes into itself.
+- `tailscaled` adds tailnet and approved subnet routes on `utun8472`. They are longer prefixes, so they beat the halves above.
+- IPv6 always enters the tunnel. If the profile has no IPv6 it is dropped there, not sent around it.
+- Windscribe also hands out `100.64.0.0/10` addresses. `tailscaled` notices and adds one route per peer instead of the whole range.
+
+## DNS
+
+The profile's resolver is published to the SystemConfiguration dynamic store as the default resolver. It is gone after a reboot and never touches saved settings. `tailscaled` adds `/etc/resolver` entries for tailnet names, which take priority.
+
+The VPN server's own name has to be looked up before the tunnel exists. `tailguardd` asks 1.1.1.1, then 9.9.9.9, directly, and falls back to the last address that worked. That one lookup is visible to your network.
+
+## Privacy mode
+
+The rules live in the anchor `com.apple/250.Tailguard`, which the stock `/etc/pf.conf` already evaluates. pf is enabled with a reference-counted token, so releasing it never switches pf off for something else.
+
+Allowed out: loopback, the two tunnels, the private group ID, DHCP, IPv6 neighbour discovery and, if enabled, private LAN ranges. Everything else is rejected, including DNS to the router. The rules keep no state. pf states are not tied to an interface, so a stateful rule could let a tunnel connection carry on over Wi-Fi after the tunnel drops.
+
+The block is loaded before any route changes and removed after. It survives a daemon crash, because the rules live in the kernel and launchd restarts the daemon. It does not survive a reboot: there is a short gap until launchd starts the daemon.
+
+## Staying quiet
+
+- `tailscaled` state arrives over its notification bus.
+- Network changes and wake-ups arrive over a routing socket.
+- The tunnel is checked twice a second for up to 15 seconds while connecting, then once per handshake lifetime (three minutes).

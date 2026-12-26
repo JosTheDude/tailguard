@@ -1,0 +1,190 @@
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"net"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+)
+
+// Request is the whole IPC surface: one JSON object per line. Each gets {"done": op}, plus
+// {"error"} or {"diagnostics"}. {"status"} is pushed whenever it changes.
+type Request struct {
+	Op     string `json:"op"`
+	Key    string `json:"key"`
+	Value  bool   `json:"value"`
+	Name   string `json:"name"`
+	Config string `json:"config"`
+}
+
+type Reply struct {
+	Status      *Status `json:"status,omitempty"`
+	Diagnostics string  `json:"diagnostics,omitempty"`
+	Error       string  `json:"error,omitempty"`
+	Done        string  `json:"done,omitempty"`
+}
+
+type Server struct {
+	mu    sync.Mutex
+	conns map[net.Conn]bool
+	last  []byte
+}
+
+func (s *Server) publish(st Status) {
+	b, _ := json.Marshal(Reply{Status: &st})
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if string(b) == string(s.last) {
+		return
+	}
+	s.last = b
+	for c := range s.conns {
+		send(c, b)
+	}
+}
+
+func send(c net.Conn, b []byte) {
+	c.SetWriteDeadline(time.Now().Add(time.Second)) // a stuck client must not stall the daemon
+	if _, err := c.Write(append(b, '\n')); err != nil {
+		c.Close()
+	}
+}
+
+// listen makes a socket only the installing user (and root) can open.
+func listen(path string, uid int) (net.Listener, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		return nil, err
+	}
+	os.Remove(path)
+	l, err := net.Listen("unix", path)
+	if err != nil {
+		return nil, err
+	}
+	if err := errors.Join(os.Chmod(path, 0600), os.Chown(path, uid, -1)); err != nil {
+		l.Close()
+		return nil, err
+	}
+	return l, nil
+}
+
+func (s *Server) serve(l net.Listener, e *Engine) {
+	for {
+		c, err := l.Accept()
+		if err != nil {
+			return
+		}
+		go s.handle(c, e)
+	}
+}
+
+func (s *Server) handle(c net.Conn, e *Engine) {
+	s.mu.Lock()
+	s.conns[c] = true
+	if s.last != nil {
+		send(c, s.last)
+	}
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.conns, c)
+		s.mu.Unlock()
+		c.Close()
+	}()
+	sc := bufio.NewScanner(c)
+	for sc.Scan() {
+		var r Request
+		reply := Reply{}
+		if err := json.Unmarshal(sc.Bytes(), &r); err != nil {
+			reply.Error = "bad request"
+		} else if r.Op == "diagnostics" {
+			reply.Diagnostics = e.diagnostics()
+		} else if err := e.do(r); err != nil {
+			reply.Error = err.Error()
+		}
+		reply.Done = r.Op
+		b, _ := json.Marshal(reply)
+		s.mu.Lock()
+		send(c, b)
+		s.mu.Unlock()
+	}
+}
+
+func (e *Engine) do(r Request) error {
+	switch r.Op {
+	case "refresh":
+		e.refresh()
+		return nil
+	case "reconnect":
+		e.reconnect()
+		return nil
+	case "login":
+		return e.login()
+	case "pause", "resume":
+		return e.change(func(c *Config) error { c.Paused = r.Op == "pause"; return nil })
+	case "reset":
+		return e.change(func(c *Config) error {
+			c.Windscribe, c.Tailscale, c.Privacy = false, false, false
+			return nil
+		})
+	case "set":
+		return e.change(func(c *Config) error {
+			switch r.Key {
+			case "windscribe":
+				c.Windscribe = r.Value
+			case "tailscale":
+				c.Tailscale = r.Value
+			case "privacy":
+				c.Privacy = r.Value
+			case "lan":
+				c.LAN = r.Value
+			case "reconnect":
+				c.Reconnect = r.Value
+			default:
+				return errors.New("unknown setting")
+			}
+			return nil
+		})
+	case "import":
+		p, err := parseProfile(r.Config)
+		if err != nil {
+			return err
+		}
+		if !profileName.MatchString(r.Name) {
+			return errors.New("the profile name has unsupported characters")
+		}
+		return e.change(func(c *Config) error {
+			c.Profiles[r.Name] = p
+			if c.Active == "" || c.Active == r.Name {
+				c.Active = r.Name
+				e.disconnect() // apply reconnects with the new keys
+			}
+			return nil
+		})
+	case "profile":
+		return e.change(func(c *Config) error {
+			if c.Profiles[r.Name] == nil {
+				return errors.New("no such profile")
+			}
+			c.Active = r.Name
+			e.disconnect()
+			return nil
+		})
+	case "delete":
+		return e.change(func(c *Config) error {
+			if p := c.Profiles[r.Name]; p != nil {
+				delete(c.Endpoints, p.Host)
+			}
+			delete(c.Profiles, r.Name)
+			if c.Active == r.Name {
+				c.Active = ""
+				e.disconnect()
+			}
+			return nil
+		})
+	}
+	return errors.New("unknown request")
+}

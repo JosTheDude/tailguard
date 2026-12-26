@@ -1,0 +1,133 @@
+package main
+
+import (
+	"cmp"
+	"context"
+	"io"
+	"log"
+	"os/exec"
+	"slices"
+	"strings"
+	"syscall"
+	"time"
+
+	"tailscale.com/client/local"
+	"tailscale.com/ipn"
+	"tailscale.com/ipn/ipnstate"
+)
+
+type Device struct {
+	Name   string `json:"name"`
+	Host   string `json:"host"`
+	IP     string `json:"ip"`
+	Online bool   `json:"online"`
+}
+
+// tailnet supervises the bundled, unmodified tailscaled. It handles its own routes, MagicDNS, ACLs and login.
+type tailnet struct {
+	cmd    *exec.Cmd
+	cancel context.CancelFunc
+	client *local.Client
+	done   chan struct{}
+}
+
+func startTailnet(bin, stateDir, socket, tun string, changed func(), exited func()) (*tailnet, error) {
+	cmd := exec.Command(bin, "--statedir="+stateDir, "--socket="+socket, "--tun="+tun, "--port=0", "--no-logs-no-support")
+	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard // chatty, and full of peer addresses
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t := &tailnet{cmd: cmd, cancel: cancel, client: &local.Client{Socket: socket, UseSocketOnly: true}, done: make(chan struct{})}
+	go func() {
+		err := cmd.Wait()
+		close(t.done)
+		if ctx.Err() == nil {
+			log.Printf("tailscaled exited: %v", err)
+			exited()
+		}
+	}()
+	go t.watch(ctx, changed)
+	return t, nil
+}
+
+// watch blocks on tailscaled's notification bus, so nothing polls while the tailnet is quiet.
+func (t *tailnet) watch(ctx context.Context, changed func()) {
+	started := false
+	for ctx.Err() == nil {
+		w, err := t.client.WatchIPNBus(ctx, ipn.NotifyInitialState)
+		if err == nil {
+			if !started {
+				t.client.EditPrefs(ctx, &ipn.MaskedPrefs{Prefs: ipn.Prefs{WantRunning: true}, WantRunningSet: true})
+				started = true
+			}
+			for {
+				n, err := w.Next()
+				if err != nil {
+					break
+				}
+				if n.State != nil || n.SelfChange != nil || n.BrowseToURL != nil || n.LoginFinished != nil {
+					changed()
+				}
+			}
+			w.Close()
+		}
+		select {
+		case <-ctx.Done():
+		case <-t.done:
+			return
+		case <-time.After(300 * time.Millisecond): // the socket appears shortly after launch
+		}
+	}
+}
+
+func (t *tailnet) stop() {
+	t.cancel()
+	t.cmd.Process.Signal(syscall.SIGTERM) // lets it remove its own routes and resolver files
+	select {
+	case <-t.done:
+	case <-time.After(5 * time.Second):
+		t.cmd.Process.Kill()
+		<-t.done
+	}
+}
+
+func (t *tailnet) login(ctx context.Context) error {
+	// Accept approved subnet routes from the start. `tailscale set --accept-routes=false` still overrides it.
+	_, err := t.client.EditPrefs(ctx, &ipn.MaskedPrefs{
+		Prefs:          ipn.Prefs{WantRunning: true, RouteAll: true},
+		WantRunningSet: true, RouteAllSet: true,
+	})
+	if err != nil {
+		return err
+	}
+	return t.client.StartLoginInteractive(ctx)
+}
+
+func (t *tailnet) status() (*ipnstate.Status, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	return t.client.Status(ctx)
+}
+
+func devices(st *ipnstate.Status) []Device {
+	out := []Device{}
+	for _, p := range st.Peer {
+		if len(p.TailscaleIPs) == 0 {
+			continue
+		}
+		host := strings.TrimSuffix(p.DNSName, ".")
+		name, _, _ := strings.Cut(host, ".")
+		out = append(out, Device{Name: cmp.Or(name, p.HostName), Host: host, IP: p.TailscaleIPs[0].String(), Online: p.Online})
+	}
+	slices.SortFunc(out, func(a, b Device) int {
+		if a.Online != b.Online {
+			if a.Online {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a.Name, b.Name)
+	})
+	return out
+}
