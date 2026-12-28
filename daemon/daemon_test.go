@@ -1,6 +1,8 @@
 package main
 
 import (
+	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"strings"
@@ -32,7 +34,8 @@ func TestParseProfile(t *testing.T) {
 	}
 	for name, cfg := range map[string]string{
 		"hook":        strings.Replace(good, "DNS =", "PostUp = rm -rf /\nDNS =", 1),
-		"split route": strings.Replace(good, "0.0.0.0/0", "10.0.0.0/8", 1),
+		"no routes":   strings.Replace(good, "0.0.0.0/0, ::/0", "", 1),
+		"bad dns":     strings.Replace(good, "10.255.255.2", `x" y`, 1),
 		"no dns":      strings.Replace(good, "DNS = 10.255.255.2", "", 1),
 		"short key":   strings.Replace(good, key, "AAAA", 1),
 		"two peers":   good + "[Peer]\n",
@@ -45,6 +48,33 @@ func TestParseProfile(t *testing.T) {
 		} else if strings.Contains(err.Error(), key) {
 			t.Errorf("%s: error leaks a key", name)
 		}
+	}
+}
+
+func TestProfileRoutes(t *testing.T) {
+	const all = "[0.0.0.0/1 128.0.0.0/1 ::/1 8000::/1]"
+	for allowed, want := range map[string]string{
+		"0.0.0.0/0":                       all,
+		"0.0.0.0/1, 128.0.0.0/1":          all,
+		"192.168.7.9/24, fd00::/64, ::/0": "[192.168.7.0/24]", // no IPv6 address to send from
+	} {
+		p, err := parseProfile(strings.Replace(good, "0.0.0.0/0, ::/0", allowed, 1))
+		if err != nil || fmt.Sprint(p.routes()) != want || p.routesAll() != (want == all) {
+			t.Errorf("%s: %v %v", allowed, p, err)
+		}
+	}
+	split := strings.NewReplacer("0.0.0.0/0, ::/0", "10.8.0.0/16, ::/0", "100.90.1.2/32", "10.8.0.2/32, fd00::2/128", "DNS = 10.255.255.2", "DNS = 10.8.0.1, home.arpa")
+	p, err := parseProfile(split.Replace(good))
+	if err != nil || fmt.Sprint(p.routes(), p.DNS, p.Domains) != "[10.8.0.0/16 ::/1 8000::/1] [10.8.0.1] [home.arpa]" {
+		t.Errorf("%+v %v", p, err)
+	}
+}
+
+// Settings saved by 0.1 must survive the update.
+func TestOldConfig(t *testing.T) {
+	var c Config
+	if err := json.Unmarshal([]byte(`{"Windscribe":true,"Active":"NY","Profiles":{"NY":{"Host":"x"}}}`), &c); err != nil || !c.WireGuard || c.Profiles["NY"].Host != "x" {
+		t.Errorf("%+v %v", c, err)
 	}
 }
 
@@ -94,14 +124,16 @@ func TestOverall(t *testing.T) {
 	}{
 		{"off", true, Status{}},
 		{"blocked", true, Status{Privacy: true}},
-		{"blocked", false, Status{Privacy: true, Windscribe: true}},
+		{"blocked", false, Status{Privacy: true, WireGuard: true}},
 		{"blocked", true, Status{Privacy: true, Tailscale: true, TailscaleState: "Running"}},
-		{"reconnecting", true, Status{Windscribe: true, Privacy: true}},
-		{"partial", true, Status{Windscribe: true, WindscribeUp: true}},
+		{"reconnecting", true, Status{WireGuard: true, Privacy: true, FullTunnel: true}},
+		{"blocked", true, Status{WireGuard: true, Privacy: true}}, // a split tunnel never carries public traffic
+		{"blocked", true, Status{WireGuard: true, WireGuardUp: true, Privacy: true, PrivacyActive: true, TailscaleState: "Running"}},
+		{"partial", true, Status{WireGuard: true, WireGuardUp: true}},
 		{"partial", true, Status{Tailscale: true, TailscaleState: "NeedsLogin"}},
-		{"connected", true, Status{WindscribeUp: true, TailscaleState: "Running"}},
-		{"partial", true, Status{WindscribeUp: true, TailscaleState: "Running", Privacy: true}}, // pf check failed
-		{"connected", true, Status{WindscribeUp: true, TailscaleState: "Running", Privacy: true, PrivacyActive: true}},
+		{"connected", true, Status{WireGuardUp: true, TailscaleState: "Running"}},
+		{"partial", true, Status{WireGuardUp: true, TailscaleState: "Running", Privacy: true, FullTunnel: true}}, // pf check failed
+		{"connected", true, Status{WireGuardUp: true, TailscaleState: "Running", Privacy: true, PrivacyActive: true, FullTunnel: true}},
 	} {
 		if got := overall(c.s, c.retry); got != c.want {
 			t.Errorf("got %s, want %s for %+v", got, c.want, c.s)

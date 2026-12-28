@@ -8,7 +8,7 @@ import SwiftUI
         var up = Status()
         up.version = Client.bundledVersion
         up.state = "connected"
-        up.windscribe = true; up.windscribeUp = true
+        up.wireguard = true; up.wireguardUp = true; up.fullTunnel = true
         up.tailscale = true; up.tailscaleState = "Running"; up.tailnet = "example.com"; up.selfIP = "100.101.102.103"
         up.privacy = true; up.privacyActive = true; up.lan = true; up.reconnect = true
         up.profiles = ["New York", "Toronto"]; up.active = "New York"
@@ -16,7 +16,7 @@ import SwiftUI
                       Device(name: "nas", host: "nas.example.ts.net", ip: "100.64.1.3", online: true),
                       Device(name: "old-laptop", host: "old-laptop.example.ts.net", ip: "100.64.1.4")]
         var blocked = up
-        blocked.state = "blocked"; blocked.windscribeUp = false; blocked.windscribeError = "the VPN server is not responding"
+        blocked.state = "blocked"; blocked.wireguardUp = false; blocked.wireguardError = "the VPN server is not responding"
         var fresh = Status()
         fresh.version = Client.bundledVersion; fresh.tailscale = true; fresh.tailscaleState = "NeedsLogin"; fresh.state = "partial"
         let out = CommandLine.arguments[1]

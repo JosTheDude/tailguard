@@ -1,6 +1,6 @@
 #!/bin/zsh
 # Live test of the real daemon, firewall, routes and DNS. Interrupts this Mac's network for up to two minutes.
-#   sudo scripts/acceptance.sh [windscribe-profile.conf]
+#   sudo scripts/acceptance.sh [wireguard-profile.conf]
 # A separate process uninstalls everything after 150 seconds whatever happens to this script.
 set -u
 cd "$(dirname "$0")/.."
@@ -17,7 +17,7 @@ rpc() { print -r -- "$1" | nc -U -w 20 /var/run/tailguard/tailguardd.sock }
 field() { rpc '{"op":"refresh"}' | jq -rs "map(.status // empty) | last | .$1" }
 until_field() { for _ in {1..${3:-40}}; do [[ $(field $1) == ${~2} ]] && return 0; sleep 0.5; done; return 1 }
 check() { if eval "$2"; then echo "ok    $1"; else echo "FAIL  $1"; FAILED=1; fi }
-egress() { sudo -u "#$SUDO_UID" curl -4 -sm ${1:-5} https://checkip.windscribe.com }
+egress() { sudo -u "#$SUDO_UID" curl -4 -sm ${1:-5} https://api.ipify.org }
 # Tailscale's own path: its group, bound to the physical interface
 ts_path() { perl -e '$( = 847100; $) = "847100 847100"; exec @ARGV' curl -4 -sfm 5 --interface $IFACE -o /dev/null 'https://controlplane.tailscale.com/key?v=141' }
 lookup() { sudo -u "#$SUDO_UID" dscacheutil -flushcache; sudo -u "#$SUDO_UID" curl -sm 4 -o /dev/null "https://$1" }
@@ -39,7 +39,7 @@ check "reports blocked" '[[ $(field state) == blocked && $(field privacyActive) 
 check "public web is blocked" '[[ -z $(egress 3) ]]'
 check "public ping is blocked" '! ping -c1 -t2 1.1.1.1 >/dev/null 2>&1'
 check "router DNS is blocked" '! dig +time=2 +tries=1 @$GW example.com >/dev/null 2>&1'
-check "root processes are blocked too" '! curl -4 -sm 3 https://checkip.windscribe.com >/dev/null'
+check "root processes are blocked too" '! curl -4 -sm 3 https://api.ipify.org >/dev/null'
 check "LAN still works" 'ping -c1 -t2 $GW >/dev/null 2>&1'
 rpc '{"op":"set","key":"lan","value":false}' >/dev/null
 check "LAN can be blocked" '! ping -c1 -t2 $GW >/dev/null 2>&1'
@@ -50,12 +50,12 @@ rpc '{"op":"login"}' >/dev/null
 check "tailscaled reaches its servers while blocked" 'until_field loginURL "https://login.tailscale.com/*"'
 
 if [[ -n $PROFILE ]]; then
-    echo "-- Windscribe"
+    echo "-- WireGuard"
     rpc "$(jq -nc --rawfile c $PROFILE '{op:"import",name:"acceptance",config:$c}')" >/dev/null
-    rpc '{"op":"set","key":"windscribe","value":true}' >/dev/null
-    check "handshake completes" 'until_field windscribeUp true'
+    rpc '{"op":"set","key":"wireguard","value":true}' >/dev/null
+    check "handshake completes" 'until_field wireguardUp true'
     VPN_IP=$(egress 8)
-    check "public web leaves through Windscribe" '[[ -n $VPN_IP && $VPN_IP != $HOME_IP ]]'
+    check "public web leaves through WireGuard" '[[ -n $VPN_IP && $VPN_IP != $HOME_IP ]]'
     check "system DNS works" 'lookup example.org'
     check "router DNS is still blocked" '! dig +time=2 +tries=1 @$GW example.com >/dev/null 2>&1'
     if netstat -rnf inet6 | grep -q '^default.* en'; then
@@ -63,14 +63,14 @@ if [[ -n $PROFILE ]]; then
     else
         echo "skip  no IPv6 leak (this network has no IPv6)"
     fi
-    check "Tailscale reaches its servers with Windscribe up" 'ts_path'
+    check "Tailscale reaches its servers with WireGuard up" 'ts_path'
     launchctl kill KILL system/io.github.josthedude.tailguardd
     check "a crash does not leak" '[[ $(egress 2) != $HOME_IP ]]'
     sleep 1
-    check "recovers after a crash" 'until_field windscribeUp true 60 && [[ $(egress 8) == *.* && $(egress 8) != $HOME_IP ]]'
+    check "recovers after a crash" 'until_field wireguardUp true 60 && [[ $(egress 8) == *.* && $(egress 8) != $HOME_IP ]]'
     check "Tailscale still reaches them after a crash" 'ts_path'
-    rpc '{"op":"set","key":"windscribe","value":false}' >/dev/null
-    check "turning Windscribe off stays blocked" '[[ $(field state) == blocked && -z $(egress 3) ]]'
+    rpc '{"op":"set","key":"wireguard","value":false}' >/dev/null
+    check "turning WireGuard off stays blocked" '[[ $(field state) == blocked && -z $(egress 3) ]]'
 fi
 
 echo "-- restore"

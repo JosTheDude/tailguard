@@ -21,38 +21,39 @@ import (
 
 // Config is what the user asked for. It is saved root-only because profiles contain keys.
 type Config struct {
-	Windscribe bool
-	Tailscale  bool
-	Privacy    bool
-	LAN        bool
-	Reconnect  bool
-	Paused     bool // the app was quit: leave the network alone until it is opened again
-	Active     string
-	Profiles   map[string]*Profile
-	Endpoints  map[string]string // last known server addresses, for when lookups fail
+	WireGuard bool `json:"Windscribe"` // its name up to 0.1, kept so saved settings still load
+	Tailscale bool
+	Privacy   bool
+	LAN       bool
+	Reconnect bool
+	Paused    bool // the app was quit: leave the network alone until it is opened again
+	Active    string
+	Profiles  map[string]*Profile
+	Endpoints map[string]string // last known server addresses, for when lookups fail
 }
 
 // Status is everything the app may see. It never contains keys.
 type Status struct {
-	Version         string   `json:"version"`
-	State           string   `json:"state"` // off, connected, partial, reconnecting, blocked
-	Windscribe      bool     `json:"windscribe"`
-	WindscribeUp    bool     `json:"windscribeUp"`
-	WindscribeError string   `json:"windscribeError"`
-	Tailscale       bool     `json:"tailscale"`
-	TailscaleState  string   `json:"tailscaleState"`
-	TailscaleError  string   `json:"tailscaleError"`
-	Tailnet         string   `json:"tailnet"`
-	SelfIP          string   `json:"selfIP"`
-	LoginURL        string   `json:"loginURL"`
-	Devices         []Device `json:"devices"`
-	Privacy         bool     `json:"privacy"`
-	PrivacyActive   bool     `json:"privacyActive"`
-	PrivacyError    string   `json:"privacyError"`
-	LAN             bool     `json:"lan"`
-	Reconnect       bool     `json:"reconnect"`
-	Profiles        []string `json:"profiles"`
-	Active          string   `json:"active"`
+	Version        string   `json:"version"`
+	State          string   `json:"state"` // off, connected, partial, reconnecting, blocked
+	WireGuard      bool     `json:"wireguard"`
+	WireGuardUp    bool     `json:"wireguardUp"`
+	WireGuardError string   `json:"wireguardError"`
+	FullTunnel     bool     `json:"fullTunnel"` // the active profile carries public traffic
+	Tailscale      bool     `json:"tailscale"`
+	TailscaleState string   `json:"tailscaleState"`
+	TailscaleError string   `json:"tailscaleError"`
+	Tailnet        string   `json:"tailnet"`
+	SelfIP         string   `json:"selfIP"`
+	LoginURL       string   `json:"loginURL"`
+	Devices        []Device `json:"devices"`
+	Privacy        bool     `json:"privacy"`
+	PrivacyActive  bool     `json:"privacyActive"`
+	PrivacyError   string   `json:"privacyError"`
+	LAN            bool     `json:"lan"`
+	Reconnect      bool     `json:"reconnect"`
+	Profiles       []string `json:"profiles"`
+	Active         string   `json:"active"`
 }
 
 type Engine struct {
@@ -142,7 +143,7 @@ func (e *Engine) apply() {
 	if privacy {
 		e.guard()
 	}
-	if c.Windscribe && !c.Paused {
+	if c.WireGuard && !c.Paused {
 		if e.tun == nil {
 			e.connect()
 		}
@@ -204,7 +205,7 @@ func (e *Engine) startTailscale() {
 func (e *Engine) connect() {
 	e.wgErr = e.open()
 	if e.wgErr != nil {
-		log.Printf("windscribe: %v", e.wgErr)
+		log.Printf("wireguard: %v", e.wgErr)
 		e.retry()
 		return
 	}
@@ -214,7 +215,7 @@ func (e *Engine) connect() {
 func (e *Engine) open() error {
 	p := e.cfg.Profiles[e.cfg.Active]
 	if p == nil {
-		return errors.New("import a Windscribe profile first")
+		return errors.New("import a WireGuard profile first")
 	}
 	if o := otherVPN(); o != "" {
 		return fmt.Errorf("another VPN is using %s. Quit it, then reconnect", o)
@@ -261,7 +262,7 @@ func (e *Engine) retry() {
 func (e *Engine) tick() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if !e.cfg.Windscribe || e.cfg.Paused {
+	if !e.cfg.WireGuard || e.cfg.Paused {
 		return
 	}
 	if e.cfg.Privacy {
@@ -292,7 +293,7 @@ func (e *Engine) tick() {
 func (e *Engine) networkChanged(woke bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if !e.cfg.Windscribe || e.cfg.Paused {
+	if !e.cfg.WireGuard || e.cfg.Paused {
 		return
 	}
 	gw, iface, err := physicalRoute()
@@ -363,15 +364,18 @@ func (e *Engine) report() { e.publish(e.status()) }
 func (e *Engine) status() Status {
 	c := e.cfg
 	s := Status{
-		Version: version, Windscribe: c.Windscribe, Tailscale: c.Tailscale, Privacy: c.Privacy, LAN: c.LAN,
+		Version: version, WireGuard: c.WireGuard, Tailscale: c.Tailscale, Privacy: c.Privacy, LAN: c.LAN,
 		Reconnect: c.Reconnect, Active: c.Active, Profiles: slices.Sorted(maps.Keys(c.Profiles)), Devices: []Device{},
-		WindscribeError: text(e.wgErr), TailscaleError: text(e.tsErr), PrivacyError: text(e.pfErr),
+		WireGuardError: text(e.wgErr), TailscaleError: text(e.tsErr), PrivacyError: text(e.pfErr),
 		PrivacyActive: c.Privacy && !c.Paused && e.loaded != "" && e.pfErr == nil,
 	}
 	if s.Profiles == nil {
 		s.Profiles = []string{}
 	}
-	s.WindscribeUp = e.tun != nil && time.Since(e.tun.handshake()) < handshakeStale
+	s.WireGuardUp = e.tun != nil && time.Since(e.tun.handshake()) < handshakeStale
+	if p := c.Profiles[c.Active]; p != nil {
+		s.FullTunnel = p.routesAll()
+	}
 	if e.ts != nil {
 		s.TailscaleState = "Starting"
 		if st, err := e.ts.status(); err == nil {
@@ -392,17 +396,17 @@ func (e *Engine) status() Status {
 func overall(s Status, retrying bool) string {
 	tsUp := s.TailscaleState == "Running"
 	switch {
-	case s.Privacy && !s.WindscribeUp && !(s.Windscribe && retrying):
+	case s.Privacy && !(s.FullTunnel && (s.WireGuardUp || s.WireGuard && retrying)):
 		return "blocked"
-	case s.Windscribe && !s.WindscribeUp && retrying:
+	case s.WireGuard && !s.WireGuardUp && retrying:
 		return "reconnecting"
-	case s.WindscribeUp && tsUp && (!s.Privacy || s.PrivacyActive):
+	case s.WireGuardUp && tsUp && (!s.Privacy || s.PrivacyActive):
 		return "connected"
-	case s.WindscribeUp || tsUp:
+	case s.WireGuardUp || tsUp:
 		return "partial"
 	case s.Tailscale && s.TailscaleState == "Starting":
 		return "reconnecting"
-	case s.Windscribe || s.Tailscale:
+	case s.WireGuard || s.Tailscale:
 		return "partial"
 	}
 	return "off"

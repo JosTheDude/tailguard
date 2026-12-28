@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"net/netip"
 	"os/exec"
@@ -68,11 +69,29 @@ func otherVPN() string {
 	return ""
 }
 
-// setDNS makes the tunnel's resolver the default without touching saved network settings: the dynamic store
+// addRoute sends a network into a tunnel. mayExist is for routes where a network this Mac is already on should win.
+func addRoute(p netip.Prefix, iface string, mayExist bool) error {
+	family := "-inet"
+	if p.Addr().Is6() {
+		family = "-inet6"
+	}
+	out, err := run("/sbin/route", "-n", "add", family, "-net", p.String(), "-interface", iface)
+	if err != nil && mayExist && strings.Contains(out, "File exists") {
+		log.Printf("%s: skipped a route that already exists", iface)
+		return nil
+	}
+	return err
+}
+
+// setDNS makes the tunnel's resolver the default, or only the one for domains if there are any, without touching saved network settings: the dynamic store
 // is cleared on reboot. /etc/resolver entries written by tailscaled still win for tailnet names.
-func setDNS(servers []netip.Addr) error {
+func setDNS(servers []netip.Addr, domains []string) error {
 	var b strings.Builder
-	b.WriteString("d.init\nd.add SearchOrder # 50000\nd.add SupplementalMatchDomains * \"\"\nd.add ServerAddresses *")
+	match := `""`
+	if len(domains) > 0 {
+		match = strings.Join(domains, " ")
+	}
+	b.WriteString("d.init\nd.add SearchOrder # 50000\nd.add SupplementalMatchDomains * " + match + "\nd.add ServerAddresses *")
 	for _, s := range servers {
 		b.WriteString(" " + s.String())
 	}

@@ -53,7 +53,8 @@ func openTunnel(p *Profile, endpoint netip.Addr) (t *tunnel, err error) {
 			cmds = append(cmds, []string{"/sbin/ifconfig", wgTun, "inet6", ip, "prefixlen", "128", "alias"})
 		}
 	}
-	if !v6 {
+	full := p.routesAll()
+	if full && !v6 {
 		// Still claim IPv6, so it is dropped inside the tunnel instead of leaving around it.
 		cmds = append(cmds, []string{"/sbin/ifconfig", wgTun, "inet6", "fe80::1", "prefixlen", "64", "alias"})
 	}
@@ -63,19 +64,6 @@ func openTunnel(p *Profile, endpoint netip.Addr) (t *tunnel, err error) {
 		[]string{"/sbin/ifconfig", wgTun, "up"},
 		[]string{"/sbin/route", "-n", "add", "-host", endpoint.String(), gw},
 	)
-	for _, d := range p.DNS {
-		family := "-inet"
-		if d.Is6() {
-			family = "-inet6"
-		}
-		cmds = append(cmds, []string{"/sbin/route", "-n", "add", family, "-host", d.String(), "-interface", wgTun})
-	}
-	for _, r := range []string{"0.0.0.0/1", "128.0.0.0/1"} {
-		cmds = append(cmds, []string{"/sbin/route", "-n", "add", "-inet", "-net", r, "-interface", wgTun})
-	}
-	for _, r := range []string{"::/1", "8000::/1"} {
-		cmds = append(cmds, []string{"/sbin/route", "-n", "add", "-inet6", "-net", r, "-interface", wgTun})
-	}
 	// tailscaled binds its sockets to the physical interface, where the /1 routes would hide the default route.
 	if err = scopedDefault("add", gw, iface); err != nil {
 		return t, err
@@ -88,8 +76,24 @@ func openTunnel(p *Profile, endpoint netip.Addr) (t *tunnel, err error) {
 			return t, err
 		}
 	}
-	if err = setDNS(p.DNS); err != nil {
-		return t, err
+	for _, d := range p.DNS {
+		if err = addRoute(netip.PrefixFrom(d, d.BitLen()), wgTun, !full); err != nil {
+			return t, err
+		}
+	}
+	for _, r := range p.routes() {
+		if err = addRoute(r, wgTun, !full); err != nil {
+			return t, err
+		}
+	}
+	if len(p.DNS) > 0 {
+		domains := p.Domains
+		if full {
+			domains = nil // every lookup goes through the tunnel, or it would leak
+		}
+		if err = setDNS(p.DNS, domains); err != nil {
+			return t, err
+		}
 	}
 	return t, dev.Up()
 }

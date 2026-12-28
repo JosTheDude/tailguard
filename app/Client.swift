@@ -10,7 +10,7 @@ struct Device: Codable, Hashable {
 /// Mirrors `Status` in daemon/engine.go.
 struct Status: Codable, Equatable {
     var version = "", state = "off"
-    var windscribe = false, windscribeUp = false, windscribeError = ""
+    var wireguard = false, wireguardUp = false, wireguardError = "", fullTunnel = false
     var tailscale = false, tailscaleState = "", tailscaleError = "", tailnet = "", selfIP = "", loginURL = ""
     var devices: [Device] = []
     var privacy = false, privacyActive = false, privacyError = ""
@@ -26,6 +26,11 @@ private struct Request: Encodable {
 private struct Reply: Decodable {
     var status: Status?
     var diagnostics, error, done: String?
+}
+
+private struct OldReply: Decodable {
+    struct Status: Decodable { var version: String }
+    var status: Status
 }
 
 /// Talks to tailguardd over its Unix socket. The daemon pushes changes, so nothing here polls.
@@ -90,7 +95,15 @@ private struct Reply: Decodable {
                     let line = self.buffer[..<end]
                     self.buffer = Data(self.buffer[(end + 1)...])
                     do { self.handle(try JSONDecoder().decode(Reply.self, from: line)) }
-                    catch { self.log.error("unreadable reply from helper") }
+                    catch {
+                        // An older helper: its version is all that is needed to offer the update
+                        if let old = try? JSONDecoder().decode(OldReply.self, from: line), old.status.version != Self.bundledVersion {
+                            self.status = Status()
+                            self.status.version = old.status.version
+                            self.helper = .ready
+                        }
+                        self.log.error("unreadable reply from helper")
+                    }
                 }
                 if ended || error != nil { self.dropped(c) } else { self.receive(c) }
             }
@@ -99,10 +112,10 @@ private struct Reply: Decodable {
 
     private func handle(_ reply: Reply) {
         if let s = reply.status {
-            let wasUp = status.windscribeUp, wasActive = status.active
+            let wasUp = status.wireguardUp, wasActive = status.active
             status = s
             helper = .ready
-            if s.windscribeUp != wasUp || s.active != wasActive { checkIP() }
+            if s.wireguardUp != wasUp || s.active != wasActive { checkIP() }
         }
         // Checked on every reply: if the link already existed, logging in changes nothing and no status follows
         if openLogin, let url = URL(string: status.loginURL), url.scheme == "https" {
@@ -142,16 +155,16 @@ private struct Reply: Decodable {
         if helper == .ready { send("pause") } else { NSApp.terminate(nil) }
     }
 
-    /// Asks a Windscribe server which address this Mac really appears from, over the same route every other app uses.
+    /// Asks Cloudflare which address this Mac really appears from, over the same route every other app uses.
     func checkIP() {
         lookup?.cancel()
         publicIP = nil
-        guard status.windscribeUp else { return }
+        guard status.wireguardUp, status.fullTunnel else { return }
         lookup = Task {
             let config = URLSessionConfiguration.ephemeral // no reused connection from before the tunnel came up
             config.timeoutIntervalForRequest = 8
-            guard let (data, _) = try? await URLSession(configuration: config).data(from: URL(string: "https://checkip.windscribe.com")!),
-                  let ip = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+            guard let (data, _) = try? await URLSession(configuration: config).data(from: URL(string: "https://www.cloudflare.com/cdn-cgi/trace")!),
+                  let ip = String(decoding: data, as: UTF8.self).split(separator: "\n").first(where: { $0.hasPrefix("ip=") })?.dropFirst(3).description,
                   IPv4Address(ip) != nil || IPv6Address(ip) != nil, !Task.isCancelled else { return }
             publicIP = ip
         }
@@ -160,7 +173,7 @@ private struct Reply: Decodable {
     func importProfiles() {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = true
-        panel.message = "Choose WireGuard configs from Windscribe's config generator."
+        panel.message = "Choose WireGuard configs from your VPN provider or your own server."
         NSApp.activate(ignoringOtherApps: true)
         guard panel.runModal() == .OK else { return }
         for url in panel.urls {
@@ -186,7 +199,7 @@ private struct Reply: Decodable {
     func uninstallHelper() {
         let alert = NSAlert()
         alert.messageText = "Uninstall the helper?"
-        alert.informativeText = "This deletes your imported Windscribe profiles and logs this Mac out of Tailscale. To update the helper, use Update Helper… instead."
+        alert.informativeText = "This deletes your imported WireGuard profiles and logs this Mac out of Tailscale. To update the helper, use Update Helper… instead."
         alert.alertStyle = .warning
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Uninstall").hasDestructiveAction = true

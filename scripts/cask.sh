@@ -11,7 +11,7 @@ cask "tailguard" do
 
   url "https://github.com/JosTheDude/tailguard/releases/download/v#{version}/Tailguard-#{version}.zip"
   name "Tailguard"
-  desc "Run Tailscale and Windscribe together from the menu bar"
+  desc "Run Tailscale alongside your other VPNs from the menu bar"
   homepage "https://github.com/JosTheDude/tailguard"
 
   livecheck do

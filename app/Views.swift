@@ -23,10 +23,12 @@ extension Status {
     var detail: String {
         if !privacyError.isEmpty { return "Privacy mode is not working: \(privacyError)." }
         switch state {
-        case "connected": return privacyActive ? "Public traffic can only leave through Windscribe." : "Both tunnels are up. Privacy mode is off."
-        case "reconnecting": return privacyActive ? "Public traffic is blocked until Windscribe is up." : "Public traffic may use your normal connection."
-        case "blocked": return "Privacy mode is blocking public traffic because Windscribe is not up."
-        case "partial": return windscribeUp ? "Windscribe is up. The tailnet is not." : tailscaleState == "Running"
+        case "connected" where !fullTunnel: return "Both tunnels are up. This profile only carries its own networks, so public traffic uses your normal connection."
+        case "connected": return privacyActive ? "Public traffic can only leave through WireGuard." : "Both tunnels are up. Privacy mode is off."
+        case "blocked" where wireguardUp && !fullTunnel: return "Privacy mode is blocking public traffic because this profile does not carry it."
+        case "reconnecting": return privacyActive ? "Public traffic is blocked until WireGuard is up." : "Public traffic may use your normal connection."
+        case "blocked": return "Privacy mode is blocking public traffic because WireGuard is not up."
+        case "partial": return wireguardUp ? "WireGuard is up. The tailnet is not." : tailscaleState == "Running"
             ? "The tailnet is up. Public traffic uses your normal connection." : "Something needs your attention below."
         default: return "Your network is untouched."
         }
@@ -61,7 +63,7 @@ struct Popover: View {
                 if settings {
                     SettingsPane(client: client)
                 } else {
-                    WindscribeSection(client: client)
+                    WireGuardSection(client: client)
                     Divider()
                     TailscaleSection(client: client)
                 }
@@ -140,12 +142,12 @@ struct Fact: View {
     }
 }
 
-struct WindscribeSection: View {
+struct WireGuardSection: View {
     @ObservedObject var client: Client
     var body: some View {
         let s = client.status
         VStack(alignment: .leading, spacing: 8) {
-            Row(title: "Windscribe", key: "windscribe", value: s.windscribe, client: client).font(.headline)
+            Row(title: "WireGuard", key: "wireguard", value: s.wireguard, client: client).font(.headline)
             if s.profiles.isEmpty {
                 Button("Import Profile…") { client.importProfiles() }.disabled(client.helper != .ready)
             } else {
@@ -163,9 +165,9 @@ struct WindscribeSection: View {
                 }
                 .font(.callout)
             }
-            if s.windscribeUp { Fact(label: "Public IP", value: client.publicIP ?? "Checking…") }
-            if s.windscribe && !s.windscribeError.isEmpty {
-                Text(s.windscribeError.sentence).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if s.wireguardUp && s.fullTunnel { Fact(label: "Public IP", value: client.publicIP ?? "Checking…") }
+            if s.wireguard && !s.wireguardError.isEmpty {
+                Text(s.wireguardError.sentence).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -231,7 +233,7 @@ struct SettingsPane: View {
         let s = client.status
         VStack(alignment: .leading, spacing: 10) {
             Row(title: "Privacy mode", key: "privacy", value: s.privacy, client: client)
-            Text("Blocks public traffic whenever Windscribe is not up, even if you turned Windscribe off.")
+            Text("Blocks public traffic whenever WireGuard is not carrying it, even if you turned WireGuard off.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Row(title: "Allow local network in privacy mode", key: "lan", value: s.lan, client: client)
             Row(title: "Reconnect automatically", key: "reconnect", value: s.reconnect, client: client)

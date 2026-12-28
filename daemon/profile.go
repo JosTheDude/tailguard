@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/netip"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -20,12 +21,16 @@ type Profile struct {
 	PresharedKey string `json:",omitempty"`
 	Addresses    []netip.Prefix
 	DNS          []netip.Addr
+	Domains      []string `json:",omitempty"` // names in the DNS setting, as wg-quick allows
 	AllowedIPs   []netip.Prefix
 	Host         string
 	Port         uint16
 	MTU          int
 	Keepalive    int
 }
+
+// domainName also keeps names safe to use in scutil commands, file names and arguments.
+var domainName = regexp.MustCompile(`^(?i)[a-z0-9_]([a-z0-9_-]{0,62})(\.[a-z0-9_]([a-z0-9_-]{0,62}))*$`)
 
 var profileName = regexp.MustCompile(`^[\p{L}\p{N}][\p{L}\p{N} ._()\-]{0,63}$`)
 
@@ -72,13 +77,18 @@ func parseProfile(text string) (*Profile, error) {
 			})
 		case "[interface]dns":
 			err = eachItem(val, func(s string) error {
-				a, err := netip.ParseAddr(s)
-				p.DNS = append(p.DNS, a)
-				return err
+				if a, err := netip.ParseAddr(s); err == nil {
+					p.DNS = append(p.DNS, a)
+				} else if domainName.MatchString(s) {
+					p.Domains = append(p.Domains, s)
+				} else {
+					return err
+				}
+				return nil
 			})
 		case "[interface]mtu":
 			p.MTU, err = intIn(val, 1280, 1500)
-		case "[interface]listenport", "[interface]table", "[interface]saveconfig":
+		case "[interface]listenport", "[interface]table", "[interface]saveconfig", "[interface]fwmark":
 		case "[peer]publickey":
 			p.PublicKey, err = wgKey(val)
 		case "[peer]presharedkey":
@@ -115,32 +125,48 @@ func parseProfile(text string) (*Profile, error) {
 		return nil, errors.New("the config is missing a key")
 	case p.Host == "":
 		return nil, errors.New("the config is missing an Endpoint")
-	case len(p.DNS) == 0:
-		return nil, errors.New("the config is missing DNS, so lookups would leak")
-	case !p.hasIPv4():
+	case !p.has((netip.Addr).Is4):
 		return nil, errors.New("the config is missing an IPv4 Address")
-	case !p.routesAll():
-		return nil, errors.New("AllowedIPs must include 0.0.0.0/0")
+	case len(p.AllowedIPs) == 0:
+		return nil, errors.New("the config is missing AllowedIPs")
+	case p.routesAll() && len(p.DNS) == 0:
+		return nil, errors.New("the config is missing DNS, so lookups would leak")
 	}
 	return p, nil
 }
 
-func (p *Profile) hasIPv4() bool {
-	for _, a := range p.Addresses {
-		if a.Addr().Is4() {
-			return true
-		}
-	}
-	return false
+func (p *Profile) has(family func(netip.Addr) bool) bool {
+	return slices.ContainsFunc(p.Addresses, func(a netip.Prefix) bool { return family(a.Addr()) })
 }
 
+// The whole internet as halves, which beat the default route without replacing it.
+var halves = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/1"), netip.MustParsePrefix("128.0.0.0/1"),
+	netip.MustParsePrefix("::/1"), netip.MustParsePrefix("8000::/1"),
+}
+
+// routesAll reports whether the profile carries all IPv4 traffic, written as one route or as halves.
 func (p *Profile) routesAll() bool {
+	return slices.ContainsFunc(p.AllowedIPs, func(a netip.Prefix) bool { return a.Addr().Is4() && a.Bits() == 0 }) ||
+		slices.Contains(p.AllowedIPs, halves[0]) && slices.Contains(p.AllowedIPs, halves[1])
+}
+
+// routes lists what goes into the tunnel. A full tunnel always claims IPv6 too, so it cannot leave around it.
+func (p *Profile) routes() []netip.Prefix {
+	if p.routesAll() {
+		return halves
+	}
+	var out []netip.Prefix
 	for _, a := range p.AllowedIPs {
-		if a.Addr().Is4() && a.Bits() == 0 {
-			return true
+		switch {
+		case a.Addr().Is6() && !p.has((netip.Addr).Is6): // nothing to send from
+		case a.Bits() == 0:
+			out = append(out, halves[2:]...)
+		default:
+			out = append(out, a.Masked())
 		}
 	}
-	return false
+	return out
 }
 
 // uapi renders the wireguard-go configuration with the endpoint already resolved.

@@ -127,14 +127,14 @@ func (e *Engine) do(r Request) error {
 		return e.change(func(c *Config) error { c.Paused = r.Op == "pause"; return nil })
 	case "reset":
 		return e.change(func(c *Config) error {
-			c.Windscribe, c.Tailscale, c.Privacy = false, false, false
+			c.WireGuard, c.Tailscale, c.Privacy = false, false, false
 			return nil
 		})
 	case "set":
 		return e.change(func(c *Config) error {
 			switch r.Key {
-			case "windscribe":
-				c.Windscribe = r.Value
+			case "wireguard":
+				c.WireGuard = r.Value
 			case "tailscale":
 				c.Tailscale = r.Value
 			case "privacy":
