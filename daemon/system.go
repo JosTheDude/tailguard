@@ -56,7 +56,7 @@ func parseDefaultRoute(table string) (gateway, iface string, err error) {
 func otherVPN() string {
 	ifs, _ := net.Interfaces()
 	for _, i := range ifs {
-		if !strings.HasPrefix(i.Name, "utun") || i.Name == wgTun || i.Name == tsTun {
+		if !strings.HasPrefix(i.Name, "utun") || i.Name == wgTun || i.Name == tsTun || i.Name == ciscoTun {
 			continue
 		}
 		addrs, _ := i.Addrs()
@@ -83,8 +83,9 @@ func addRoute(p netip.Prefix, iface string, mayExist bool) error {
 	return err
 }
 
-// setDNS makes the tunnel's resolver the default, or only the one for domains if there are any, without touching saved network settings: the dynamic store
-// is cleared on reboot. /etc/resolver entries written by tailscaled still win for tailnet names.
+// setDNS makes the tunnel's resolver the default, or only the one for domains if there are any, without
+// touching saved network settings: the dynamic store is cleared on reboot. /etc/resolver entries written by
+// tailscaled still win for tailnet names.
 func setDNS(servers []netip.Addr, domains []string) error {
 	var b strings.Builder
 	match := `""`

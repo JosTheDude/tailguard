@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- WireGuard now works with any provider or your own server, not just Windscribe, including configs that only cover some networks.
+- Added Cisco VPNs (AnyConnect) with web sign-in, alongside the other two. List your own servers in a presets file, and optionally keep a login in the Keychain.
+- Your public IP is now looked up at Cloudflare instead of Windscribe.
+- Existing profiles, settings and the Tailscale login carry over.
+
 ## 0.1.3 - 2026-12-27
 
 - Fixed Update Helper… failing with "Bootstrap failed: 5" and leaving the helper stopped.

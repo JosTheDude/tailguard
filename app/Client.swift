@@ -15,6 +15,7 @@ struct Status: Codable, Equatable {
     var devices: [Device] = []
     var privacy = false, privacyActive = false, privacyError = ""
     var lan = false, reconnect = false
+    var cisco = false, ciscoUp = false, ciscoIP = "", ciscoError = ""
     var profiles: [String] = [], active = ""
 }
 
@@ -49,6 +50,14 @@ private struct OldReply: Decodable {
     private var openLogin = false
     private var installing = false
     private var lookup: Task<Void, Never>?
+    private var signIn: CiscoWindow?
+    @Published var signingIn = false
+    @Published var presets: [CiscoPreset] = []
+    @Published var presetsError = ""
+    var loginSite: String? { presets.first { $0.host == server?.host }?.login }
+    @Published var server = UserDefaults.standard.data(forKey: "cisco").flatMap { try? JSONDecoder().decode(CiscoServer.self, from: $0) } {
+        didSet { UserDefaults.standard.set(try? JSONEncoder().encode(server), forKey: "cisco") }
+    }
 
     static let bundledVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
     var helperOutdated: Bool { helper == .ready && status.version != Self.bundledVersion }
@@ -143,11 +152,72 @@ private struct OldReply: Decodable {
         connect()
         send("refresh")
         checkIP()
+        loadPresets()
     }
 
     func login() {
         openLogin = true
         send("login")
+    }
+
+    private func loadPresets() {
+        do { (presets, presetsError) = (try CiscoPreset.load(), "") } catch { (presets, presetsError) = ([], error.localizedDescription) }
+    }
+
+    func editPresets() {
+        do { try CiscoPreset.edit() } catch { self.error = error.localizedDescription }
+    }
+
+    func typeServer() {
+        let alert = NSAlert(), field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        alert.messageText = "Cisco VPN server"
+        alert.informativeText = "The address you would type into Cisco Secure Client."
+        field.placeholderString = "vpn.example.edu"
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        alert.addButton(withTitle: "Continue")
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        guard let typed = CiscoServer(typed: field.stringValue) else { return error = "Type a server name such as vpn.example.edu. Custom ports are not supported." }
+        useServer(typed)
+    }
+
+    func useServer(_ wanted: CiscoServer) {
+        error = nil
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                let found = try await Cisco.groups(wanted)
+                if status.cisco { send("cisco") }
+                server = found
+            } catch { self.error = error.localizedDescription }
+        }
+    }
+
+    func useGroup(_ group: String) {
+        if status.cisco { send("cisco") }
+        server?.group = group
+    }
+
+    /// Each session needs its own sign-in, so turning it on opens the server's login page.
+    func setCisco(_ on: Bool) {
+        guard on else { return send("cisco") }
+        guard !signingIn, let server else { return }
+        signingIn = true
+        error = nil
+        Task {
+            defer { signingIn = false; signIn = nil }
+            do {
+                let challenge = try await Cisco.challenge(server)
+                let window = CiscoWindow(challenge, site: loginSite)
+                signIn = window
+                guard let token = await window.token() else { return }
+                send("cisco", name: server.host, config: try await Cisco.session(challenge, token: token))
+                try window.offerToSave()
+            } catch { self.error = error.localizedDescription }
+        }
     }
 
     /// Quitting puts the network back first. If the helper is gone there is nothing to wait for.

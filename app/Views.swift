@@ -28,6 +28,7 @@ extension Status {
         case "blocked" where wireguardUp && !fullTunnel: return "Privacy mode is blocking public traffic because this profile does not carry it."
         case "reconnecting": return privacyActive ? "Public traffic is blocked until WireGuard is up." : "Public traffic may use your normal connection."
         case "blocked": return "Privacy mode is blocking public traffic because WireGuard is not up."
+        case "partial" where cisco && !wireguard && !tailscale: return "Only the Cisco VPN is on. Public traffic uses your normal connection."
         case "partial": return wireguardUp ? "WireGuard is up. The tailnet is not." : tailscaleState == "Running"
             ? "The tailnet is up. Public traffic uses your normal connection." : "Something needs your attention below."
         default: return "Your network is untouched."
@@ -66,6 +67,8 @@ struct Popover: View {
                     WireGuardSection(client: client)
                     Divider()
                     TailscaleSection(client: client)
+                    Divider()
+                    CiscoSection(client: client)
                 }
             }
             if let error = client.error {
@@ -202,6 +205,62 @@ struct TailscaleSection: View {
     }
 }
 
+struct CiscoSection: View {
+    @ObservedObject var client: Client
+    var body: some View {
+        let s = client.status
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Cisco")
+                Spacer()
+                Toggle("Cisco", isOn: Binding(get: { s.cisco || client.signingIn }, set: { client.setCisco($0) }))
+                    .toggleStyle(.switch).labelsHidden().controlSize(.small)
+                    .disabled(client.server == nil)
+            }
+            .font(.headline)
+            HStack {
+                Text("Server").foregroundStyle(.secondary)
+                Spacer()
+                Menu(client.server?.host ?? "Choose…") {
+                    ForEach(client.presets.indices, id: \.self) { i in
+                        let preset = client.presets[i]
+                        Button(preset.name) { client.useServer(CiscoServer(host: preset.host, group: preset.group)) }
+                    }
+                    if !client.presets.isEmpty { Divider() }
+                    Button("Other Server…") { client.typeServer() }
+                    Button("Edit Presets…") { client.editPresets() }
+                }
+                .fixedSize()
+            }
+            .font(.callout)
+            if !client.presetsError.isEmpty {
+                Text(client.presetsError).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            if let server = client.server, server.groups.count > 1 {
+                HStack {
+                    Text("Group").foregroundStyle(.secondary)
+                    Spacer()
+                    Menu(server.group ?? "Choose…") {
+                        ForEach(server.groups, id: \.self) { name in Button(name) { client.useGroup(name) } }
+                    }
+                    .fixedSize()
+                }
+                .font(.callout)
+            }
+            if client.signingIn {
+                Text("Waiting for you to sign in…").font(.callout).foregroundStyle(.secondary)
+            } else if s.ciscoUp {
+                Fact(label: "VPN IP", value: s.ciscoIP)
+            } else if s.cisco {
+                Text("Connecting…").font(.callout).foregroundStyle(.secondary)
+            } else if !s.ciscoError.isEmpty {
+                Text(s.ciscoError.sentence).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .disabled(client.helper != .ready || client.signingIn)
+    }
+}
+
 struct DeviceList: View {
     @ObservedObject var client: Client
     var body: some View {
@@ -276,6 +335,7 @@ struct Footer: View {
                     Button("Copy Redacted Report") { client.send("diagnostics") }
                     Button("Reconnect") { client.send("reconnect") }
                     Divider()
+                    if let site = client.loginSite { Button("Forget Saved Login") { SavedLogin.forget(site) } }
                     Button("Reset Networking") { client.send("reset") }
                     Button("Update Helper…") { client.updateHelper() }
                     Button("Uninstall Helper…") { client.uninstallHelper() }

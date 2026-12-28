@@ -123,11 +123,21 @@ func (e *Engine) do(r Request) error {
 		return nil
 	case "login":
 		return e.login()
+	case "cisco": // name is the server and config the session token from the sign-in window, or empty to disconnect
+		if r.Config != "" {
+			return e.startCisco(r.Name, r.Config)
+		}
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		e.stopCisco()
+		e.report()
+		return nil
 	case "pause", "resume":
 		return e.change(func(c *Config) error { c.Paused = r.Op == "pause"; return nil })
 	case "reset":
 		return e.change(func(c *Config) error {
 			c.WireGuard, c.Tailscale, c.Privacy = false, false, false
+			e.stopCisco()
 			return nil
 		})
 	case "set":

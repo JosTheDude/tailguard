@@ -22,6 +22,7 @@ type tunnel struct {
 	gw       string
 	iface    string
 	since    time.Time
+	full     bool // carries public traffic
 }
 
 func openTunnel(p *Profile, endpoint netip.Addr) (t *tunnel, err error) {
@@ -34,7 +35,7 @@ func openTunnel(p *Profile, endpoint netip.Addr) (t *tunnel, err error) {
 		return nil, fmt.Errorf("could not create the tunnel interface: %w", err)
 	}
 	dev := device.NewDevice(nt, conn.NewDefaultBind(), &device.Logger{Verbosef: device.DiscardLogf, Errorf: device.DiscardLogf})
-	t = &tunnel{dev: dev, endpoint: endpoint, gw: gw, iface: iface, since: time.Now()}
+	t = &tunnel{dev: dev, endpoint: endpoint, gw: gw, iface: iface, since: time.Now(), full: p.routesAll()}
 	defer func() {
 		if err != nil {
 			t.close()
@@ -53,8 +54,7 @@ func openTunnel(p *Profile, endpoint netip.Addr) (t *tunnel, err error) {
 			cmds = append(cmds, []string{"/sbin/ifconfig", wgTun, "inet6", ip, "prefixlen", "128", "alias"})
 		}
 	}
-	full := p.routesAll()
-	if full && !v6 {
+	if t.full && !v6 {
 		// Still claim IPv6, so it is dropped inside the tunnel instead of leaving around it.
 		cmds = append(cmds, []string{"/sbin/ifconfig", wgTun, "inet6", "fe80::1", "prefixlen", "64", "alias"})
 	}
@@ -77,18 +77,18 @@ func openTunnel(p *Profile, endpoint netip.Addr) (t *tunnel, err error) {
 		}
 	}
 	for _, d := range p.DNS {
-		if err = addRoute(netip.PrefixFrom(d, d.BitLen()), wgTun, !full); err != nil {
+		if err = addRoute(netip.PrefixFrom(d, d.BitLen()), wgTun, !t.full); err != nil {
 			return t, err
 		}
 	}
 	for _, r := range p.routes() {
-		if err = addRoute(r, wgTun, !full); err != nil {
+		if err = addRoute(r, wgTun, !t.full); err != nil {
 			return t, err
 		}
 	}
 	if len(p.DNS) > 0 {
 		domains := p.Domains
-		if full {
+		if t.full {
 			domains = nil // every lookup goes through the tunnel, or it would leak
 		}
 		if err = setDNS(p.DNS, domains); err != nil {

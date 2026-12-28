@@ -1,0 +1,318 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/netip"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"golang.org/x/net/publicsuffix"
+)
+
+const (
+	ciscoTun     = "utun8473"
+	resolverDir  = "/etc/resolver"
+	resolverMark = "# Added by Tailguard\n"
+)
+
+// path is how the VPN server is reached. A change means its host route must be replaced.
+type path struct {
+	tun       *tunnel // WireGuard, when it is up and carries public traffic
+	gw, iface string  // otherwise the physical network
+}
+
+// cisco supervises openconnect, which only moves packets: the daemon sets the interface, routes and DNS.
+type cisco struct {
+	cmd      *exec.Cmd
+	host     string
+	endpoint netip.Addr
+	via      path
+	ip       string // set once the tunnel is configured
+	up       bool
+	done     chan struct{}
+}
+
+// startOpenconnect runs openconnect. event gets the settings the server sent, and exited gets the last thing openconnect said.
+func startOpenconnect(bin, script, token string, args []string, event func(*cisco, map[string]string), exited func(*cisco, string)) (*cisco, error) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	args = append([]string{
+		"--protocol=anyconnect", "--non-inter", "--cookie-on-stdin", "--no-system-trust",
+		"--reconnect-timeout=3600", "--interface=" + ciscoTun, "--script='" + script + "' cisco-event"}, args...)
+	cmd := exec.Command(bin, args...)
+	var stderr bytes.Buffer // short: errors only, progress goes to stdout
+	cmd.Stdin, cmd.Stderr = strings.NewReader(token+"\n"), &stderr
+	cmd.ExtraFiles = []*os.File{w} // fd 3, where cisco-event writes
+	err = cmd.Start()
+	w.Close()
+	if err != nil {
+		r.Close()
+		return nil, err
+	}
+	c := &cisco{cmd: cmd, done: make(chan struct{})}
+	go func() {
+		defer r.Close()
+		for d := json.NewDecoder(r); ; {
+			var env map[string]string
+			if err := d.Decode(&env); err != nil {
+				return
+			}
+			event(c, env)
+		}
+	}()
+	go func() {
+		cmd.Wait()
+		lines := strings.Split(strings.TrimSpace(stderr.String()), "\n")
+		close(c.done)
+		exited(c, lines[len(lines)-1])
+	}()
+	return c, nil
+}
+
+func (c *cisco) stop() {
+	c.cmd.Process.Signal(syscall.SIGTERM) // logs the session off
+	select {
+	case <-c.done:
+	case <-time.After(5 * time.Second):
+		c.cmd.Process.Kill()
+		<-c.done
+	}
+}
+
+// ciscoEvent is what openconnect runs as its script: it hands the settings to the daemon and changes nothing.
+func ciscoEvent(w io.Writer) error {
+	env := map[string]string{}
+	for _, kv := range os.Environ() {
+		k, v, _ := strings.Cut(kv, "=")
+		if k == "reason" || strings.HasPrefix(k, "INTERNAL_IP4_") || strings.HasPrefix(k, "CISCO_SPLIT_") || k == "CISCO_DEF_DOMAIN" {
+			env[k] = v
+		}
+	}
+	return json.NewEncoder(w).Encode(env)
+}
+
+type ciscoNet struct {
+	addr    netip.Addr
+	mtu     int
+	dns     []netip.Addr
+	domains []string // names the DNS servers are used for
+	routes  []netip.Prefix
+}
+
+// parseCisco refuses anything but a split tunnel, so public traffic is not handed to the server.
+// shortcut: IPv4 only, upgrade when a server sends IPv6 routes.
+func parseCisco(host string, env map[string]string) (n ciscoNet, err error) {
+	if n.addr, err = netip.ParseAddr(env["INTERNAL_IP4_ADDRESS"]); err != nil {
+		return n, errors.New("the server sent no address")
+	}
+	if n.mtu, err = intIn(env["INTERNAL_IP4_MTU"], 576, 1500); err != nil {
+		return n, errors.New("the server sent a bad MTU")
+	}
+	for _, s := range strings.Fields(env["INTERNAL_IP4_DNS"]) {
+		a, err := netip.ParseAddr(s)
+		if err != nil || cgnat.Contains(a) { // tailnet addresses, MagicDNS included, belong to tailscaled
+			return n, errors.New("the server sent a bad DNS server")
+		}
+		n.dns = append(n.dns, a)
+	}
+	// The organisation's own domain always counts: servers often leave it out and rely on taking over all DNS
+	names := strings.FieldsFunc(env["CISCO_SPLIT_DNS"]+" "+env["CISCO_DEF_DOMAIN"], func(r rune) bool { return r == ',' || r == ' ' })
+	if own, err := publicsuffix.EffectiveTLDPlusOne(host); err == nil {
+		names = append(names, own)
+	}
+	for _, d := range names {
+		d = strings.ToLower(strings.Trim(d, "."))
+		// Whole suffixes such as "com" are refused, and tailnet names belong to tailscaled
+		if _, err := publicsuffix.EffectiveTLDPlusOne(d); err != nil || !domainName.MatchString(d) || d == "ts.net" || strings.HasSuffix(d, ".ts.net") {
+			log.Printf("cisco: skipped a DNS domain the server sent")
+		} else if !slices.Contains(n.domains, d) {
+			n.domains = append(n.domains, d)
+		}
+	}
+	count, _ := strconv.Atoi(env["CISCO_SPLIT_INC"])
+	for i := range count {
+		k := fmt.Sprintf("CISCO_SPLIT_INC_%d_", i)
+		p, err := netip.ParsePrefix(env[k+"ADDR"] + "/" + env[k+"MASKLEN"])
+		if err != nil {
+			return n, errors.New("the server sent a bad route")
+		}
+		if p.Bits() < 8 {
+			return n, errors.New("this group sends all of your traffic through the server, which Tailguard does not allow")
+		}
+		if p.Overlaps(cgnat) {
+			log.Printf("cisco: skipped %s, it belongs to the tailnet", p)
+			continue
+		}
+		n.routes = append(n.routes, p.Masked())
+	}
+	if len(n.routes) == 0 {
+		return n, errors.New("this group sends all of your traffic through the server, which Tailguard does not allow. " +
+			"Try another group")
+	}
+	return n, nil
+}
+
+func (n ciscoNet) apply() error {
+	ip := n.addr.String()
+	if _, err := run("/sbin/ifconfig", ciscoTun, "inet", ip, ip, "netmask", "255.255.255.255", "mtu", strconv.Itoa(n.mtu), "up"); err != nil {
+		return err
+	}
+	routes := n.routes
+	for _, d := range n.dns {
+		routes = append(routes, netip.PrefixFrom(d, d.BitLen()))
+	}
+	for _, p := range routes {
+		if err := addRoute(p, ciscoTun, true); err != nil {
+			return err
+		}
+	}
+	if len(n.dns) == 0 {
+		return nil
+	}
+	text := resolverMark
+	for _, d := range n.dns {
+		text += "nameserver " + d.String() + "\n"
+	}
+	if err := os.MkdirAll(resolverDir, 0755); err != nil {
+		return err
+	}
+	for _, d := range n.domains {
+		file := filepath.Join(resolverDir, d)
+		if _, err := os.Lstat(file); err == nil {
+			log.Printf("cisco: left %s alone, it is not ours", file) // ours were cleared before connecting
+		} else if err := os.WriteFile(file, []byte(text), 0644); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func clearCiscoDNS() {
+	files, _ := filepath.Glob(resolverDir + "/*")
+	for _, f := range files {
+		if b, err := os.ReadFile(f); err == nil && strings.HasPrefix(string(b), resolverMark) {
+			os.Remove(f)
+		}
+	}
+}
+
+// startCisco connects with a session token from the app's sign-in window. The token is never saved, so a session
+// that ends stays ended until the user signs in again.
+func (e *Engine) startCisco(host, token string) error {
+	if !domainName.MatchString(host) || !strings.Contains(host, ".") {
+		return errors.New("that is not a server name")
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	defer e.report()
+	e.stopCisco()
+	if o := otherVPN(); o != "" {
+		return fmt.Errorf("another VPN is using %s. Quit it, then try again", o)
+	}
+	ip, err := e.lookup(host)
+	if err != nil {
+		return err
+	}
+	c, err := startOpenconnect(filepath.Join(home, "openconnect"), filepath.Join(home, "tailguardd"), token,
+		[]string{"--cafile=/etc/ssl/cert.pem", "--resolve=" + host + ":" + ip.String(), host},
+		e.ciscoChanged,
+		func(c *cisco, last string) {
+			e.mu.Lock()
+			defer e.mu.Unlock()
+			if e.cisco != c {
+				return // we stopped it
+			}
+			log.Printf("cisco: openconnect exited: %s", last)
+			e.stopCisco()
+			e.ciscoErr = errors.New("the session ended. Turn it on to sign in again")
+			e.report()
+		})
+	if err != nil {
+		return err
+	}
+	c.host, c.endpoint = host, ip
+	e.cisco = c
+	e.routeCisco()
+	return nil
+}
+
+func (e *Engine) ciscoChanged(c *cisco, env map[string]string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.cisco != c {
+		return
+	}
+	switch env["reason"] {
+	case "connect":
+		n, err := parseCisco(c.host, env)
+		if err == nil {
+			err = n.apply()
+		}
+		if err != nil {
+			log.Printf("cisco: %v", err)
+			e.stopCisco()
+			e.ciscoErr = err
+			break
+		}
+		c.ip, c.up = n.addr.String(), true
+	case "attempt-reconnect":
+		c.up = false
+	case "reconnect":
+		c.up = true
+	}
+	e.report()
+}
+
+func (e *Engine) stopCisco() {
+	e.ciscoErr = nil
+	if e.cisco == nil {
+		return
+	}
+	c := e.cisco
+	e.cisco = nil
+	clearCiscoDNS()
+	c.stop() // destroys the interface, and its routes with it
+	run("/sbin/route", "-n", "delete", "-host", c.endpoint.String())
+}
+
+// routeCisco keeps the VPN server reachable outside its own tunnel: through WireGuard when that carries public
+// traffic, so the session comes from the same address as the sign-in, and otherwise straight over the physical network.
+func (e *Engine) routeCisco() {
+	if e.cisco == nil {
+		return
+	}
+	via, to := path{tun: e.tun}, []string{"-interface", wgTun}
+	if e.tun == nil || !e.tun.full {
+		via.tun = nil
+		via.gw, via.iface, _ = physicalRoute()
+		to = []string{via.gw}
+	}
+	if via == e.cisco.via {
+		return
+	}
+	e.cisco.via = via
+	host := e.cisco.endpoint.String()
+	run("/sbin/route", "-n", "delete", "-host", host)
+	if via == (path{}) {
+		return // offline
+	}
+	if _, err := run("/sbin/route", append([]string{"-n", "add", "-host", host}, to...)...); err != nil {
+		log.Printf("cisco: %v", err)
+	}
+	if e.cisco.ip != "" {
+		e.cisco.cmd.Process.Signal(syscall.SIGUSR2) // reconnect now rather than after a timeout
+	}
+}

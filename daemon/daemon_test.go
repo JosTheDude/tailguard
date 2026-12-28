@@ -131,6 +131,7 @@ func TestOverall(t *testing.T) {
 		{"blocked", true, Status{WireGuard: true, WireGuardUp: true, Privacy: true, PrivacyActive: true, TailscaleState: "Running"}},
 		{"partial", true, Status{WireGuard: true, WireGuardUp: true}},
 		{"partial", true, Status{Tailscale: true, TailscaleState: "NeedsLogin"}},
+		{"partial", true, Status{Cisco: true, CiscoUp: true}},
 		{"connected", true, Status{WireGuardUp: true, TailscaleState: "Running"}},
 		{"partial", true, Status{WireGuardUp: true, TailscaleState: "Running", Privacy: true, FullTunnel: true}}, // pf check failed
 		{"connected", true, Status{WireGuardUp: true, TailscaleState: "Running", Privacy: true, PrivacyActive: true, FullTunnel: true}},

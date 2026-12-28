@@ -52,6 +52,10 @@ type Status struct {
 	PrivacyError   string   `json:"privacyError"`
 	LAN            bool     `json:"lan"`
 	Reconnect      bool     `json:"reconnect"`
+	Cisco          bool     `json:"cisco"`
+	CiscoUp        bool     `json:"ciscoUp"`
+	CiscoIP        string   `json:"ciscoIP"`
+	CiscoError     string   `json:"ciscoError"`
 	Profiles       []string `json:"profiles"`
 	Active         string   `json:"active"`
 }
@@ -61,10 +65,12 @@ type Engine struct {
 	cfg      Config
 	tun      *tunnel
 	ts       *tailnet
+	cisco    *cisco // not in Config: every session needs a fresh sign-in
 	loaded   string // the pf rules in force
 	pfErr    error
 	wgErr    error
 	tsErr    error
+	ciscoErr error
 	failures int
 	network  string // the network last tried, so our own interface changes do not look like new ones
 	timer    *time.Timer
@@ -105,6 +111,7 @@ func (e *Engine) start() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	clearDNS() // left behind if we crashed
+	clearCiscoDNS()
 	for _, ip := range e.cfg.Endpoints {
 		run("/sbin/route", "-n", "delete", "-host", ip)
 	}
@@ -159,6 +166,10 @@ func (e *Engine) apply() {
 		e.ts.stop()
 		e.ts = nil
 	}
+	if c.Paused {
+		e.stopCisco()
+	}
+	e.routeCisco()
 	if !privacy {
 		pfDisable()
 		e.loaded, e.pfErr = "", nil
@@ -225,20 +236,28 @@ func (e *Engine) open() error {
 		return err
 	}
 	e.network = gw + iface
-	ip, err := resolveEndpoint(p.Host)
+	ip, err := e.lookup(p.Host)
 	if err != nil {
-		var perr error
-		if ip, perr = netip.ParseAddr(e.cfg.Endpoints[p.Host]); perr != nil {
-			return err
-		}
-	} else if e.cfg.Endpoints[p.Host] != ip.String() {
-		e.cfg.Endpoints[p.Host] = ip.String()
-		if err := e.save(); err != nil {
-			return err
-		}
+		return err
 	}
 	e.tun, err = openTunnel(p, ip)
 	return err
+}
+
+// lookup finds a VPN server's address, falling back to the last one that worked.
+func (e *Engine) lookup(host string) (netip.Addr, error) {
+	ip, err := resolveEndpoint(host)
+	if err != nil {
+		if last, perr := netip.ParseAddr(e.cfg.Endpoints[host]); perr == nil {
+			return last, nil
+		}
+		return ip, err
+	}
+	if e.cfg.Endpoints[host] != ip.String() {
+		e.cfg.Endpoints[host] = ip.String()
+		return ip, e.save()
+	}
+	return ip, nil
 }
 
 func (e *Engine) disconnect() {
@@ -262,6 +281,7 @@ func (e *Engine) retry() {
 func (e *Engine) tick() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	defer e.routeCisco()
 	if !e.cfg.WireGuard || e.cfg.Paused {
 		return
 	}
@@ -293,6 +313,7 @@ func (e *Engine) tick() {
 func (e *Engine) networkChanged(woke bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	defer e.routeCisco()
 	if !e.cfg.WireGuard || e.cfg.Paused {
 		return
 	}
@@ -350,6 +371,7 @@ func (e *Engine) login() error {
 func (e *Engine) shutdown() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.stopCisco()
 	e.disconnect()
 	if e.ts != nil {
 		e.ts.stop()
@@ -367,12 +389,16 @@ func (e *Engine) status() Status {
 		Version: version, WireGuard: c.WireGuard, Tailscale: c.Tailscale, Privacy: c.Privacy, LAN: c.LAN,
 		Reconnect: c.Reconnect, Active: c.Active, Profiles: slices.Sorted(maps.Keys(c.Profiles)), Devices: []Device{},
 		WireGuardError: text(e.wgErr), TailscaleError: text(e.tsErr), PrivacyError: text(e.pfErr),
+		Cisco: e.cisco != nil, CiscoError: text(e.ciscoErr),
 		PrivacyActive: c.Privacy && !c.Paused && e.loaded != "" && e.pfErr == nil,
 	}
 	if s.Profiles == nil {
 		s.Profiles = []string{}
 	}
 	s.WireGuardUp = e.tun != nil && time.Since(e.tun.handshake()) < handshakeStale
+	if e.cisco != nil {
+		s.CiscoUp, s.CiscoIP = e.cisco.up, e.cisco.ip
+	}
 	if p := c.Profiles[c.Active]; p != nil {
 		s.FullTunnel = p.routesAll()
 	}
@@ -406,7 +432,7 @@ func overall(s Status, retrying bool) string {
 		return "partial"
 	case s.Tailscale && s.TailscaleState == "Starting":
 		return "reconnecting"
-	case s.WireGuard || s.Tailscale:
+	case s.WireGuard || s.Tailscale || s.Cisco:
 		return "partial"
 	}
 	return "off"

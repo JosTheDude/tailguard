@@ -4,7 +4,7 @@
 
 <h1 align="center">Tailguard</h1>
 
-<p align="center">Tailscale and Windscribe, on at the same time, in one small macOS menu bar app.</p>
+<p align="center">Tailscale, any WireGuard VPN and a Cisco work or school VPN, on at the same time, in one small macOS menu bar app.</p>
 
 <p align="center">
   <a href="#install">Install</a> ·
@@ -14,17 +14,18 @@
 </p>
 
 <p align="center">
-  <img src="docs/connected.png" width="300" alt="Tailguard connected, showing both tunnels and tailnet devices">
-  <img src="docs/blocked.png" width="300" alt="Tailguard in dark mode, blocking public traffic because Windscribe is down">
+  <img src="docs/connected.png" width="300" alt="Tailguard connected, showing WireGuard, Tailscale and Cisco">
+  <img src="docs/blocked.png" width="300" alt="Tailguard in dark mode, blocking public traffic because WireGuard is down">
 </p>
 
 ---
 
-Run the two official apps together and Windscribe's firewall drops your tailnet. Turn that firewall off and nothing stops a leak when the VPN fails. Tailguard replaces both apps with one coordinator:
+VPN apps each expect to own your routes, DNS and firewall, so they break each other. Windscribe's firewall, for example, drops your tailnet; turn it off and nothing stops a leak when the VPN fails. Tailguard replaces the separate apps with one coordinator:
 
-- **Public traffic** and public DNS go through Windscribe.
+- **Public traffic** and public DNS go through WireGuard: any provider's config, or your own server.
 - **Your tailnet** keeps working: peer addresses, MagicDNS and approved subnet routes.
-- **Privacy mode** blocks public traffic whenever Windscribe is not up. Your tailnet stays reachable.
+- **Your work or school** network goes through its Cisco VPN, and nothing else does.
+- **Privacy mode** blocks public traffic whenever WireGuard is not up. Your tailnet stays reachable.
 - **It stays quiet.** Changes are pushed, not polled. No Dock icon, analytics, account or auto-updater.
 
 > [!WARNING]
@@ -32,7 +33,7 @@ Run the two official apps together and Windscribe's firewall drops your tailnet.
 
 ## Install
 
-Needs an Apple silicon Mac with macOS 14 or later, a Tailscale account and a Windscribe plan that can generate WireGuard configs.
+Needs an Apple silicon Mac with macOS 14 or later, and at least one of: a Tailscale account, a WireGuard config, or a login for a Cisco VPN.
 
 ```sh
 brew install --cask JosTheDude/tap/tailguard
@@ -40,7 +41,7 @@ brew install --cask JosTheDude/tap/tailguard
 
 Or download the zip from [Releases](https://github.com/JosTheDude/tailguard/releases). The app is not notarized, so the first time you must allow it in System Settings > Privacy & Security. The Homebrew install does this for you.
 
-To build it yourself you need [Go](https://go.dev/dl/) and the command line tools (`xcode-select --install`), but not Xcode.
+To build it yourself you need [Go](https://go.dev/dl/) and the command line tools (`xcode-select --install`), but not Xcode. The first build also compiles openconnect and OpenSSL, which takes a few minutes.
 
 ```sh
 git clone https://github.com/JosTheDude/tailguard.git
@@ -50,20 +51,50 @@ cd tailguard
 
 Then:
 
-1. Quit the Tailscale and Windscribe apps, and stop them opening at login. Only one app can own your routes.
+1. Quit your other VPN apps, including Tailscale, and stop them opening at login. Only one app can own your routes.
 2. Click the shield in the menu bar and choose **Install Helper…**.
-3. Generate a WireGuard config with [Windscribe's config generator](https://windscribe.com/getconfig/wireguard) and choose **Import Profile…**. Import more to switch between locations.
-4. Turn on **Tailscale** and choose **Log In…**. This Mac joins your tailnet as a new device.
-5. Turn on **Windscribe**, then **Privacy mode** in Settings.
+3. Set up the ones you use:
+   - **WireGuard:** choose **Import Profile…** and pick a `.conf` file. Import more to switch between them.
+   - **Tailscale:** turn it on and choose **Log In…**. This Mac joins your tailnet as a new device.
+   - **Cisco:** pick or type your server, then turn it on and sign in.
+4. If you want it, turn on **Privacy mode** in Settings.
+
+### WireGuard configs
+
+Most VPN providers let you download one, for example [Windscribe](https://windscribe.com/getconfig/wireguard). A config that covers all addresses (`AllowedIPs = 0.0.0.0/0`) carries your public traffic. One that lists only some networks carries just those, and can't be used with privacy mode. Tailguard needs exactly one `[Peer]`, an IPv4 server and an IPv4 address.
+
+### Cisco VPNs
+
+Works with servers made for Cisco Secure Client (AnyConnect) that sign you in on a web page. You sign in for every session; Tailguard can't reconnect one that has ended.
+
+**Presets.** To put servers in the menu by name, choose **Edit Presets…**. It opens `~/Library/Application Support/Tailguard/presets.json`:
+
+```json
+[
+  {
+    "name": "Example University",
+    "host": "vpn.example.edu",
+    "group": "Students",
+    "login": "login.example.edu"
+  }
+]
+```
+
+Only `name` and `host` are required. Changes show up the next time you open the menu. The file holds no secrets, so you can share it with others on the same VPN.
+
+`login` is the site your sign-in page is on. With it, Tailguard offers to keep that login in your Keychain and fill it in next time, leaving only a second step such as Duo to you. It works on pages that ask for the name and password together.
+
+> [!NOTE]
+> Only one real server has been tried so far. Not supported: servers that check your device with Cisco's software, groups that send all your traffic through the server, sign-in without a web page, custom ports and IPv6. Tailguard says so instead of connecting.
 
 ## Status
 
 | Icon says | Meaning |
 | --- | --- |
-| Connected | Windscribe has a live handshake and Tailscale reports it is running |
-| Partly connected | One of them is up, or one needs attention |
+| Connected | WireGuard has a live handshake and Tailscale reports it is running |
+| Partly connected | Only one of those is up, only Cisco is on, or something needs attention |
 | Connecting… | A tunnel is starting or being retried |
-| Blocked | Privacy mode is stopping public traffic because Windscribe is not up |
+| Blocked | Privacy mode is stopping public traffic because WireGuard is not carrying it |
 | Off | Nothing is on and your network is untouched |
 
 Tailguard never calls you connected because a process is running. It checks the WireGuard handshake, asks `tailscaled`, and in privacy mode asks the kernel whether the block is in force.
@@ -72,9 +103,9 @@ Tailguard never calls you connected because a process is running. It checks the 
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| Privacy mode | Off | Only Windscribe, your tailnet and (optionally) your local network can send traffic |
+| Privacy mode | Off | Only WireGuard, your tailnet, the Cisco VPN and (optionally) your local network can send traffic |
 | Allow local network in privacy mode | On | Keeps printers, AirDrop and your router reachable. DNS to the router stays blocked |
-| Reconnect automatically | On | Retries after failures, sleep and network changes |
+| Reconnect automatically | On | Retries WireGuard after failures, sleep and network changes |
 | Open at login | Off | |
 
 **Quit** turns everything off and restores your network. If the app crashes, the tunnels and the block stay up.
@@ -86,21 +117,23 @@ Tailguard never calls you connected because a process is running. It checks the 
 ```mermaid
 flowchart LR
     app[Tailguard.app] <-->|Unix socket, your user only| d[tailguardd, root]
-    d --> wg[WireGuard to Windscribe]
+    d --> wg[WireGuard]
     d --> ts[tailscaled]
+    d --> oc[openconnect]
     d --> own[Routes, DNS, one pf anchor]
 ```
 
 - `tailguardd` embeds [wireguard-go](https://git.zx2c4.com/wireguard-go/about/) and runs a bundled, unmodified [`tailscaled`](https://github.com/tailscale/tailscale). Login, keys and ACLs are Tailscale's own.
-- Windscribe gets two half-internet routes. Tailnet routes are more specific, so they win.
-- Both engines run under a private group ID. In privacy mode, pf lets only that group past the tunnel, so the tunnels can connect while everything else is blocked.
+- The Cisco tunnel is a bundled, unmodified [openconnect](https://www.infradead.org/openconnect/), which only moves packets.
+- WireGuard gets two half-internet routes. Tailnet and Cisco routes are more specific, so they win.
+- All three run under a private group ID. In privacy mode, pf lets only that group past the tunnel, so the tunnels can connect while everything else is blocked.
 - Nothing is written to your saved network settings or `/etc/pf.conf`.
 
 [docs/architecture.md](docs/architecture.md) covers the design and why running the two official clients together was ruled out.
 
 ## Uninstall
 
-Choose **Diagnostics → Uninstall Helper…**, then delete the app. That removes the helper, saved profiles and this Mac's Tailscale keys. Remove the device from your [Tailscale admin console](https://login.tailscale.com/admin/machines) too.
+Choose **Diagnostics → Uninstall Helper…**, then delete the app. That removes the helper, saved profiles and this Mac's Tailscale keys. If you saved a Cisco login, choose **Diagnostics → Forget Saved Login** first. Your presets stay in `~/Library/Application Support/Tailguard`. Remove the device from your [Tailscale admin console](https://login.tailscale.com/admin/machines) too.
 
 If you're stuck without a network, this does the same from Terminal:
 
@@ -112,4 +145,4 @@ sudo "/Library/Application Support/Tailguard/tailguardd" uninstall
 
 [MIT](LICENSE). Built apps include the licences of everything they bundle.
 
-Tailguard is an independent project. It is not affiliated with or endorsed by Tailscale Inc. or Windscribe Limited, whose names are used only to say what it works with.
+Tailguard is an independent project. It is not affiliated with or endorsed by Tailscale Inc., Windscribe Limited or Cisco Systems, whose names are used only to say what it works with.

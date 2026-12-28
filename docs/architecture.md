@@ -20,28 +20,43 @@ A Network Extension that carries both tunnels would need an Apple-granted entitl
 | `Tailguard.app` | You | Shows status and sends requests. Has no privileges |
 | `tailguardd` | root, launchd | Only writer of routes, DNS and pf. Runs WireGuard in-process |
 | `tailscaled` | root, child of `tailguardd` | Upstream Tailscale, built with unused features left out |
+| `openconnect` | root, child of `tailguardd` | Upstream openconnect, built with only OpenSSL. Moves packets for the Cisco tunnel |
 
 The app and daemon exchange one JSON object per line over `/var/run/tailguard/tailguardd.sock`, which only the installing user can open. `daemon/server.go` is the whole interface.
 
 ## Routes
 
-- Windscribe: `0.0.0.0/1`, `128.0.0.0/1`, `::/1` and `8000::/1` on `utun8471`. The real default route is untouched, which is how both engines find Wi-Fi or Ethernet.
-- The Windscribe server gets a host route through the physical gateway, so the tunnel never routes into itself.
+- WireGuard, when the profile covers everything: `0.0.0.0/1`, `128.0.0.0/1`, `::/1` and `8000::/1` on `utun8471`. The real default route is untouched, which is how the engines find Wi-Fi or Ethernet.
+- WireGuard, when the profile lists only some networks: exactly those.
+- The WireGuard server gets a host route through the physical gateway, so the tunnel never routes into itself.
 - `tailscaled` adds tailnet and approved subnet routes on `utun8472`. They are longer prefixes, so they beat the halves above.
-- IPv6 always enters the tunnel. If the profile has no IPv6 it is dropped there, not sent around it.
-- Windscribe also hands out `100.64.0.0/10` addresses. `tailscaled` notices and adds one route per peer instead of the whole range.
+- With a profile that covers everything, IPv6 always enters the tunnel. If the profile has no IPv6 it is dropped there, not sent around it.
+- Cisco: the networks the server sends, on `utun8473`. The VPN server itself is reached through WireGuard when that carries public traffic, and over the physical network otherwise.
+- Some providers, Windscribe included, also hand out `100.64.0.0/10` addresses. `tailscaled` notices and adds one route per peer instead of the whole range.
 
 ## DNS
 
-The profile's resolver is published to the SystemConfiguration dynamic store as the default resolver. It is gone after a reboot and never touches saved settings. `tailscaled` adds `/etc/resolver` entries for tailnet names, which take priority.
+A full-tunnel profile's resolver is published to the SystemConfiguration dynamic store as the default resolver. It is gone after a reboot and never touches saved settings. `tailscaled` adds `/etc/resolver` entries for tailnet names, which take priority. A partial profile's resolver is only used for the domains in its `DNS` line.
 
-The VPN server's own name has to be looked up before the tunnel exists. `tailguardd` asks 1.1.1.1, then 9.9.9.9, directly, and falls back to the last address that worked. That one lookup is visible to your network.
+The Cisco server's resolvers get `/etc/resolver` entries too, for the domains it sends and its own domain. Each file starts with `# Added by Tailguard`, so only those are removed.
+
+A VPN server's own name has to be looked up before the tunnel exists. `tailguardd` asks 1.1.1.1, then 9.9.9.9, directly, and falls back to the last address that worked. That one lookup is visible to your network.
+
+## Cisco
+
+The app signs in, the daemon connects. The app talks to the server the way Cisco Secure Client does, shows its login page in a web view, and trades the cookie that page sets for a session token. The daemon passes that token to `openconnect` on standard input.
+
+`openconnect` normally runs a script that changes routes and DNS. Here the script is `tailguardd cisco-event`, which hands the server's settings back over a pipe, so the daemon stays the only writer. Anything but a split tunnel is refused.
+
+A session token is not saved, so an ended session needs a new sign-in. While one lasts, `openconnect` reconnects by itself, and the daemon tells it to when the way to the server changes.
+
+`scripts/openconnect.sh` builds it from pinned sources, because Homebrew's needs 13 more libraries and loads plugins from user-writable folders, which a root process must not.
 
 ## Privacy mode
 
 The rules live in the anchor `com.apple/250.Tailguard`, which the stock `/etc/pf.conf` already evaluates. pf is enabled with a reference-counted token, so releasing it never switches pf off for something else.
 
-Allowed out: loopback, the two tunnels, the private group ID, DHCP, IPv6 neighbour discovery and, if enabled, private LAN ranges. Everything else is rejected, including DNS to the router. The rules keep no state. pf states are not tied to an interface, so a stateful rule could let a tunnel connection carry on over Wi-Fi after the tunnel drops.
+Allowed out: loopback, the three tunnels, the private group ID, DHCP, IPv6 neighbour discovery and, if enabled, private LAN ranges. Everything else is rejected, including DNS to the router. The rules keep no state. pf states are not tied to an interface, so a stateful rule could let a tunnel connection carry on over Wi-Fi after the tunnel drops.
 
 The block is loaded before any route changes and removed after. It survives a daemon crash, because the rules live in the kernel and launchd restarts the daemon. It does not survive a reboot: there is a short gap until launchd starts the daemon.
 

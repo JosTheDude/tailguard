@@ -24,6 +24,7 @@ func pfRules(allowLAN bool) string {
 		"pass quick on lo0 all no state",
 		"pass quick on " + wgTun + " all no state",
 		"pass quick on " + tsTun + " all no state",
+		"pass quick on " + ciscoTun + " all no state",
 		fmt.Sprintf("pass out quick proto { tcp, udp } from any to any group %d no state", transportGID),
 		"pass out quick inet proto udp from any port 68 to any port 67 no state",
 		"pass out quick inet6 proto udp from any port 546 to any port 547 no state",

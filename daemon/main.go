@@ -44,6 +44,12 @@ func main() {
 		fmt.Println(version)
 		return
 	}
+	if cmd == "cisco-event" {
+		if err := ciscoEvent(os.NewFile(3, "daemon")); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if os.Geteuid() != 0 {
 		log.Fatal("tailguardd must run as root")
 	}
@@ -99,7 +105,7 @@ func install(uid int) error {
 	if err := os.MkdirAll(stateDir, 0700); err != nil {
 		return err
 	}
-	for _, name := range []string{"tailguardd", "tailscaled"} {
+	for _, name := range []string{"tailguardd", "tailscaled", "openconnect"} {
 		if err := copyFile(filepath.Join(filepath.Dir(self), name), filepath.Join(home, name)); err != nil {
 			return err
 		}
@@ -136,6 +142,7 @@ func uninstall() error {
 	run("/bin/launchctl", "bootout", "system/"+label)
 	pfDisable()
 	clearDNS()
+	clearCiscoDNS()
 	run(filepath.Join(home, "tailscaled"), "--cleanup", "--tun="+tsTun)
 	return errors.Join(os.RemoveAll(home), os.RemoveAll(filepath.Dir(socketPath)), remove(plistPath), remove(logPath))
 }

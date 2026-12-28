@@ -18,8 +18,12 @@ jobs:
         with:
           go-version-file: go.mod
       - run: test -z "$(gofmt -l daemon)" && go vet ./daemon
+      - uses: actions/cache@v4
+        with:
+          path: .cache
+          key: openconnect-${{ hashFiles('scripts/openconnect.sh') }}
       - run: ./scripts/build.sh
-      - run: TAILSCALED="$PWD/build/Tailguard.app/Contents/MacOS/tailscaled" go test ./daemon -v
+      - run: TAILSCALED="$PWD/build/Tailguard.app/Contents/MacOS/tailscaled" OPENCONNECT="$PWD/build/Tailguard.app/Contents/MacOS/openconnect" go test ./daemon -v
       - uses: actions/upload-artifact@v4
         with:
           name: Tailguard

@@ -1,0 +1,289 @@
+// Signs in to a Cisco VPN server the way Cisco Secure Client does and returns a session token for the helper.
+// The exchange follows Scotty (https://github.com/Jabolol/scotty), MIT, Copyright (c) 2026 Javier R.
+import AppKit
+import WebKit
+
+struct CiscoError: LocalizedError {
+    let errorDescription: String?
+    init(_ text: String) { errorDescription = text }
+}
+
+/// The server the user picked, saved in the app's preferences. Each session still needs a sign-in.
+struct CiscoServer: Codable, Equatable {
+    var host: String
+    var group: String?
+    var groups: [String] = []
+
+    /// Accepts a name or a pasted link. Keeps only the host.
+    /// shortcut: port 443 only, pass a port through to the daemon when someone's server needs one.
+    init?(typed: String) {
+        let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URLComponents(string: text.contains("://") ? text : "https://" + text), [nil, 443].contains(url.port),
+              let host = url.host?.lowercased(),
+              host.range(of: "^[a-z0-9]([a-z0-9-]*[a-z0-9])?([.][a-z0-9]([a-z0-9-]*[a-z0-9])?)+$", options: .regularExpression) != nil
+        else { return nil }
+        self.host = host
+    }
+
+    init(host: String, group: String?) { (self.host, self.group) = (host, group) }
+}
+
+/// A server the user listed in presets.json. Tailguard ships with none.
+struct CiscoPreset: Decodable {
+    var name: String, host: String
+    var group: String?
+    var login: String? // the site whose login form may be filled in with a saved login
+
+    static let file = URL.applicationSupportDirectory.appending(path: "Tailguard/presets.json")
+    private static let example = """
+        [
+          {
+            "name": "Example University",
+            "host": "vpn.example.edu",
+            "group": "Students",
+            "login": "login.example.edu"
+          }
+        ]
+
+        """
+
+    static func load(_ file: URL = file) throws -> [CiscoPreset] {
+        guard FileManager.default.fileExists(atPath: file.path) else { return [] }
+        guard let presets = try? JSONDecoder().decode([CiscoPreset].self, from: Data(contentsOf: file)) else {
+            throw CiscoError("presets.json is not valid. Each preset needs a name and a host.")
+        }
+        return try presets.map {
+            var preset = $0
+            guard let host = CiscoServer(typed: preset.host)?.host else { throw CiscoError("presets.json: \(preset.host) is not a server name.") }
+            preset.host = host
+            if let login = preset.login {
+                guard let site = CiscoServer(typed: login)?.host else { throw CiscoError("presets.json: \(login) is not a server name.") }
+                preset.login = site
+            }
+            return preset
+        }
+    }
+
+    /// Opens the file in the default text editor, starting it with an example.
+    static func edit() throws {
+        if !FileManager.default.fileExists(atPath: file.path) {
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(example.utf8).write(to: file)
+        }
+        try Process.run(URL(fileURLWithPath: "/usr/bin/open"), arguments: ["-t", file.path])
+    }
+}
+
+enum Cisco {
+    struct Challenge {
+        let server: CiscoServer, opaque: String, login: URL, final: String, cookie: String
+    }
+
+    /// Asks the server for its groups and keeps the wanted one if it is there.
+    static func groups(_ server: CiscoServer) async throws -> CiscoServer {
+        var server = server
+        let xml = try await post(server.host, hello(server.host, group: nil))
+        server.groups = xml.all("//select[@name='group_list']/option")
+        if server.group == nil || !server.groups.contains(server.group!) {
+            server.group = xml.all("//select[@name='group_list']/option[@selected='true']").first ?? server.groups.first
+        }
+        return server
+    }
+
+    static func challenge(_ server: CiscoServer) async throws -> Challenge {
+        try parseChallenge(try await post(server.host, hello(server.host, group: server.group)), server)
+    }
+
+    static func parseChallenge(_ xml: XMLDocument, _ server: CiscoServer) throws -> Challenge {
+        // Servers silently pick another group when they do not know the name
+        if let group = server.group, let selected = xml.all("//select[@name='group_list']/option[@selected='true']").first, selected != group {
+            throw CiscoError("The server no longer offers \(group). Choose another group.")
+        }
+        guard xml.all("//host-scan | //host-scan-ticket").isEmpty else {
+            throw CiscoError("This server checks your device with Cisco's own software, which Tailguard does not support.")
+        }
+        guard let opaque = (try? xml.nodes(forXPath: "//opaque"))?.first?.xmlString,
+              let login = xml.all("//sso-v2-login").first.flatMap(URL.init), let final = xml.all("//sso-v2-login-final").first,
+              let cookie = xml.all("//sso-v2-token-cookie-name").first
+        else { throw CiscoError("This server does not offer web sign-in, the only kind Tailguard supports.") }
+        guard [login, URL(string: final)].allSatisfy({ $0?.scheme == "https" && $0?.host?.lowercased() == server.host }) else {
+            throw CiscoError("The server sent its sign-in to a different address.")
+        }
+        return Challenge(server: server, opaque: opaque, login: login, final: final, cookie: cookie)
+    }
+
+    /// Trades the token from the sign-in page for a VPN session.
+    static func session(_ challenge: Challenge, token: String) async throws -> String {
+        let xml = try await post(challenge.server.host, """
+            <config-auth client="vpn" type="auth-reply" aggregate-auth-version="2"><version who="vpn">v9.21</version>\
+            <device-id>mac-intel</device-id><session-token/><session-id/>\(challenge.opaque)\
+            <auth><sso-token>\(escape(token))</sso-token></auth></config-auth>
+            """)
+        guard let session = xml.all("//session-token").first, !session.isEmpty else {
+            throw CiscoError("The server refused the sign-in: \(xml.all("//auth/error").first ?? "no reason given")")
+        }
+        return session
+    }
+
+    private static func escape(_ text: String) -> String { CFXMLCreateStringByEscapingEntities(nil, text as CFString, nil) as String }
+
+    private static func hello(_ host: String, group: String?) -> String {
+        """
+        <config-auth client="vpn" type="init" aggregate-auth-version="2"><version who="vpn">v9.21</version>\
+        <device-id>mac-intel</device-id>\(group.map { "<group-select>\(escape($0))</group-select>" } ?? "")\
+        <group-access>https://\(host)/</group-access>\
+        <capabilities><auth-method>single-sign-on-v2</auth-method></capabilities></config-auth>
+        """
+    }
+
+    private static func post(_ host: String, _ body: String) async throws -> XMLDocument {
+        var request = URLRequest(url: URL(string: "https://\(host)/")!, timeoutInterval: 20)
+        request.httpMethod = "POST"
+        request.httpBody = Data(("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" + body).utf8)
+        request.setValue("AnyConnect-compatible OpenConnect VPN Agent v9.21", forHTTPHeaderField: "User-Agent")
+        request.setValue("1", forHTTPHeaderField: "X-Transcend-Version")
+        request.setValue("1", forHTTPHeaderField: "X-Aggregate-Auth")
+        let (data, response) = try await URLSession(configuration: .ephemeral).data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw CiscoError("The VPN server returned an error.") }
+        guard let xml = try? XMLDocument(data: data), xml.rootElement()?.name == "config-auth" else {
+            throw CiscoError("\(host) does not look like a Cisco VPN server.")
+        }
+        return xml
+    }
+}
+
+private extension XMLDocument {
+    func all(_ xpath: String) -> [String] { ((try? nodes(forXPath: xpath)) ?? []).compactMap(\.stringValue) }
+}
+
+/// A login kept in this user's Keychain only if they choose to save it. Each one belongs to a single site, so
+/// changing presets.json cannot send it to another.
+struct SavedLogin: Equatable {
+    var user: String, password: String
+
+    private static func item(_ site: String) -> [CFString: Any] {
+        [kSecClass: kSecClassGenericPassword, kSecAttrService: "Tailguard login for \(site)"]
+    }
+
+    static func load(_ site: String) -> SavedLogin? {
+        var found: CFTypeRef?
+        let query = item(site).merging([kSecReturnAttributes: true, kSecReturnData: true]) { $1 }
+        guard SecItemCopyMatching(query as CFDictionary, &found) == errSecSuccess, let found = found as? [CFString: Any],
+              let user = found[kSecAttrAccount] as? String, let data = found[kSecValueData] as? Data else { return nil }
+        return SavedLogin(user: user, password: String(decoding: data, as: UTF8.self))
+    }
+
+    func save(_ site: String) throws {
+        Self.forget(site)
+        let status = SecItemAdd(Self.item(site).merging([kSecAttrAccount: user, kSecValueData: Data(password.utf8)]) { $1 } as CFDictionary, nil)
+        guard status == errSecSuccess else {
+            throw CiscoError("The login was not saved: \(SecCopyErrorMessageString(status, nil) as String? ?? "error \(status)")")
+        }
+    }
+
+    static func forget(_ site: String) { SecItemDelete(item(site) as CFDictionary) }
+}
+
+/// The server's own login page in a window, for servers that cannot hand a sign-in back from a normal browser.
+/// Many ask for the password every time, so this can fill in a saved login on the site a preset names.
+/// shortcut: only pages with the name and password in one form, handle the steps apart when someone's login has two.
+@MainActor final class CiscoWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKScriptMessageHandler {
+    static let form = """
+        const password = document.querySelector('input[type=password]'), form = password && password.form;
+        const user = form && [...form.elements].find(e => ['text', 'email'].includes(e.type));
+        """
+    private let site: String? // where logins may be read and filled in
+    private let challenge: Cisco.Challenge
+    private let web = WKWebView(frame: NSRect(x: 0, y: 0, width: 480, height: 680))
+    private let window: NSWindow
+    private var result: CheckedContinuation<String?, Never>?
+    private let saved: SavedLogin?
+    private var filled = false
+    private var typed: SavedLogin?
+
+    init(_ challenge: Cisco.Challenge, site: String?) {
+        self.challenge = challenge
+        self.site = site
+        saved = site.flatMap(SavedLogin.load)
+        window = NSWindow(contentRect: web.frame, styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        super.init()
+        window.title = "Sign in to \(challenge.server.host)"
+        window.isReleasedWhenClosed = false
+        window.contentView = web
+        window.delegate = self
+        web.navigationDelegate = self
+        guard site != nil else { return }
+        // A separate content world, so the page cannot see or call any of this
+        let scripts = web.configuration.userContentController
+        scripts.add(self, contentWorld: .defaultClient, name: "login")
+        scripts.addUserScript(WKUserScript(source: Self.form + """
+            if (form && user && password) form.addEventListener('submit', () =>
+                webkit.messageHandlers.login.postMessage([user.value, password.value]));
+            """, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient))
+    }
+
+    func userContentController(_: WKUserContentController, didReceive message: WKScriptMessage) {
+        let origin = message.frameInfo.securityOrigin
+        guard origin.host == site, origin.protocol == "https", let v = message.body as? [String], v.count == 2 else { return }
+        typed = SavedLogin(user: v[0], password: v[1])
+    }
+
+    /// Only once the server has accepted the login, and only if it is new.
+    func offerToSave() throws {
+        guard let site, let typed, typed != saved else { return }
+        let alert = NSAlert()
+        alert.messageText = "Save your login for \(site)?"
+        alert.informativeText = "Tailguard will keep it in your Keychain and sign in for you, leaving only any second step to you. Diagnostics > Forget Saved Login removes it."
+        alert.addButton(withTitle: "Save")
+        alert.addButton(withTitle: "Not Now")
+        NSApp.activate(ignoringOtherApps: true)
+        if alert.runModal() == .alertFirstButtonReturn { try typed.save(site) }
+    }
+
+    /// Returns nil when the window is closed.
+    func token() async -> String? {
+        let cookies = web.configuration.websiteDataStore.httpCookieStore
+        for old in await cookies.allCookies() where old.name == challenge.cookie { await cookies.deleteCookie(old) }
+        return await withCheckedContinuation {
+            result = $0
+            web.load(URLRequest(url: challenge.login))
+            window.center()
+            NSApp.activate(ignoringOtherApps: true)
+            window.makeKeyAndOrderFront(nil)
+        }
+    }
+
+    private func finish(_ token: String?) {
+        web.configuration.userContentController.removeAllScriptMessageHandlers() // it keeps this object alive
+        result?.resume(returning: token)
+        result = nil
+    }
+
+    func windowWillClose(_: Notification) { finish(nil) }
+
+    func webView(_ web: WKWebView, didFinish _: WKNavigation!) {
+        guard web.url?.absoluteString.hasPrefix(challenge.final) == true else { return fill() }
+        Task {
+            let cookies = await web.configuration.websiteDataStore.httpCookieStore.allCookies()
+            guard let token = cookies.first(where: { $0.name == challenge.cookie })?.value else { return }
+            finish(token)
+            window.close()
+        }
+    }
+
+    /// Submits a saved login once. If the form comes back, the login was wrong and the user types it.
+    private func fill() {
+        guard let saved, !filled, web.url?.scheme == "https", web.url?.host == site else { return }
+        Task {
+            let done = try? await web.callAsyncJavaScript(Self.form + """
+                if (!form || !user || !password || new URL(form.action).origin !== location.origin) return false;
+                user.value = name;
+                password.value = secret;
+                for (const field of [user, password]) field.dispatchEvent(new Event('input', { bubbles: true }));
+                form.requestSubmit([...form.elements].find(e => e.type === 'submit'));
+                return true;
+                """, arguments: ["name": saved.user, "secret": saved.password], contentWorld: .defaultClient)
+            if done as? Bool == true { filled = true }
+        }
+    }
+}

@@ -11,12 +11,14 @@ import SwiftUI
         up.wireguard = true; up.wireguardUp = true; up.fullTunnel = true
         up.tailscale = true; up.tailscaleState = "Running"; up.tailnet = "example.com"; up.selfIP = "100.101.102.103"
         up.privacy = true; up.privacyActive = true; up.lan = true; up.reconnect = true
+        up.cisco = true; up.ciscoUp = true; up.ciscoIP = "172.19.1.2"
         up.profiles = ["New York", "Toronto"]; up.active = "New York"
         up.devices = [Device(name: "homelab", host: "homelab.example.ts.net", ip: "100.64.1.2", online: true),
                       Device(name: "nas", host: "nas.example.ts.net", ip: "100.64.1.3", online: true),
                       Device(name: "old-laptop", host: "old-laptop.example.ts.net", ip: "100.64.1.4")]
         var blocked = up
         blocked.state = "blocked"; blocked.wireguardUp = false; blocked.wireguardError = "the VPN server is not responding"
+        blocked.cisco = false; blocked.ciscoUp = false
         var fresh = Status()
         fresh.version = Client.bundledVersion; fresh.tailscale = true; fresh.tailscaleState = "NeedsLogin"; fresh.state = "partial"
         let out = CommandLine.arguments[1]
@@ -26,6 +28,9 @@ import SwiftUI
             client.status = status
             client.helper = .ready
             client.publicIP = "203.0.113.24"
+            var server = CiscoServer(host: "vpn.example.edu", group: "Students")
+            server.groups = ["Staff", "Students"]
+            client.server = name == "first-run" ? nil : server
             let view = NSHostingView(rootView: Popover(client: client, settings: settings).background(Color(nsColor: .windowBackgroundColor)))
             view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             view.frame.size = view.fittingSize

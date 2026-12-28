@@ -21,6 +21,9 @@ go build -tags "$TAGS" -ldflags "-s -w -X tailscale.com/version.shortStamp=$TS_V
     -o "$APP/Contents/MacOS/tailscaled" tailscale.com/cmd/tailscaled
 swiftc -O -parse-as-library -swift-version 5 -target arm64-apple-macos14 app/*.swift -o "$APP/Contents/MacOS/Tailguard"
 
+./scripts/openconnect.sh
+cp .cache/openconnect "$APP/Contents/MacOS/"
+
 cp Resources/Info.plist "$APP/Contents/"
 cp Resources/AppIcon.icns LICENSE "$APP/Contents/Resources/"
 # Licence text of every Go module linked into the two binaries
@@ -32,7 +35,8 @@ cp Resources/AppIcon.icns LICENSE "$APP/Contents/Resources/"
     [ -n "$text" ] || { echo "no licence found for $mod" >&2; exit 1; }
     printf '==== %s %s ====\n\n%s\n\n' "$mod" "$ver" "$text"
 done > "$APP/Contents/Resources/ThirdPartyLicenses.txt"
-for bin in tailguardd tailscaled; do
+cat .cache/licenses.txt >> "$APP/Contents/Resources/ThirdPartyLicenses.txt"
+for bin in tailguardd tailscaled openconnect; do
     codesign --force --sign "${SIGN_IDENTITY:--}" --options runtime "$APP/Contents/MacOS/$bin"
 done
 codesign --force --sign "${SIGN_IDENTITY:--}" --options runtime "$APP"

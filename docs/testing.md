@@ -4,9 +4,11 @@ Tested on an Apple silicon MacBook Pro with macOS 26.7.3.
 
 ## Automated
 
-`go test ./daemon` covers profile parsing, the firewall rules (checked by `pfctl`), status logic, redaction and a real WireGuard handshake over loopback. With `TAILSCALED=build/Tailguard.app/Contents/MacOS/tailscaled` it also takes the bundled `tailscaled` as far as a login link.
+`go test ./daemon` covers profile parsing, the firewall rules (checked by `pfctl`), status logic, redaction and a real WireGuard handshake over loopback. With `TAILSCALED=build/Tailguard.app/Contents/MacOS/tailscaled` it also takes the bundled `tailscaled` as far as a login link. With `OPENCONNECT=` the bundled `openconnect`, it runs a Cisco session against a stand-in server: refused, accepted and logged off. Both need absolute paths.
 
 ## Live, with `sudo scripts/acceptance.sh profile.conf`
+
+These results, and the ones by hand below, are from 0.1.x with a Windscribe profile. They have not been repeated since WireGuard became generic and Cisco was added.
 
 This installs the real daemon, interrupts the network for up to two minutes, and uninstalls itself.
 
@@ -42,6 +44,15 @@ These checks ran before anyone had logged in to Tailscale, on a network without 
 | Both reconnect by themselves after a reboot | Pass |
 | Quitting removes the tunnels, routes and MagicDNS resolver files, and reopening reconnects both | Pass |
 
+## Cisco
+
+| Check | Result |
+| --- | --- |
+| A real university's server lists its groups, and selects the one asked for | Pass |
+| A group the server no longer has, and a server that is not Cisco, give a clear error | Pass |
+| It refuses a bad token, both at sign-in and in the bundled `openconnect` | Pass |
+| A real sign-in connects, reaches internal hosts and leaves other traffic alone | Pass, on an earlier build with Homebrew's openconnect |
+
 ## CPU and memory, with `sudo scripts/idle.sh profile.conf`
 
 One 30-second run with Windscribe up, `tailscaled` waiting for a login and the app open. The Mac was in use, moving about 275 KB/s through the tunnel, so this is light use rather than idle.
@@ -54,6 +65,11 @@ One 30-second run with Windscribe up, `tailscaled` waiting for a login and the a
 
 ## Not tested yet
 
+- [ ] The whole live list above on the current version
+- [ ] All three tunnels on at once, and Cisco in privacy mode
+- [ ] Cisco across sleep, a Wi-Fi change and a dropped WireGuard tunnel
+- [ ] Any other Cisco server
+- [ ] Split-tunnel WireGuard profiles on a real server
 - [ ] IPv6 leaks, on a network that has IPv6
 - [ ] Approved subnet routes
 - [ ] Sleep longer than a few minutes
