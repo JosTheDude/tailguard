@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"syscall"
+	"time"
 )
 
 const (
@@ -117,8 +118,17 @@ func install(uid int) error {
 	if err := os.WriteFile(plistPath, []byte(plist), 0644); err != nil {
 		return err
 	}
-	_, err = run("/bin/launchctl", "bootstrap", "system", plistPath)
-	return err
+	return bootstrap("system", plistPath)
+}
+
+// bootstrap retries because launchd refuses a service while the old copy is still shutting down (ExitTimeOut is 15 seconds).
+func bootstrap(domain, plist string) error {
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(250 * time.Millisecond) {
+		_, err := run("/bin/launchctl", "bootstrap", domain, plist)
+		if err == nil || time.Now().After(deadline) {
+			return err
+		}
+	}
 }
 
 // uninstall puts the network back and removes every file Tailguard owns, saved keys included.
