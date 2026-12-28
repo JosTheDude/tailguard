@@ -26,7 +26,7 @@ import SwiftUI
             client.status = status
             client.helper = .ready
             client.publicIP = "203.0.113.24"
-            let view = NSHostingView(rootView: Popover(client: client, settings: settings).background(Color(nsColor: .windowBackgroundColor))
+            let view = NSHostingView(rootView: Popover(client: client, settings: settings).background(Color(nsColor: .windowBackgroundColor)))
             view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             view.frame.size = view.fittingSize
             let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)

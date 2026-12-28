@@ -71,7 +71,6 @@ struct Popover: View {
         }
         .padding(14)
         .frame(width: 320)
-        .onAppear { client.opened() }
     }
 }
 
@@ -182,8 +181,9 @@ struct TailscaleSection: View {
             case "Running":
                 Fact(label: "Tailnet", value: s.tailnet)
                 Fact(label: "This Mac", value: s.selfIP)
-                if s.devices.count > 6 {
-                    ScrollView { DeviceList(client: client) }.frame(height: 156)
+                if s.devices.count > 12 {
+                    // Runs into the popover's 14 pt padding so the scroll bar misses the copy buttons
+                    ScrollView { DeviceList(client: client).padding(.trailing, 14) }.frame(height: 300).padding(.trailing, -14)
                 } else {
                     DeviceList(client: client)
                 }
