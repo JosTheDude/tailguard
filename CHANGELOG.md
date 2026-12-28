@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.3 - 2026-12-27
+
+- Fixed Update Helper… failing with "Bootstrap failed: 5" and leaving the helper stopped.
+- Added Update Helper… to the Diagnostics menu. It says so when there is nothing to update.
+- Added Reinstall Helper…, shown whenever the helper is not responding. It keeps your profiles and login.
+
 ## 0.1.2 - 2026-12-27
 
 - Fixed Log In… doing nothing when Tailscale already had a login link ready, such as after a fresh helper install.
