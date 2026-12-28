@@ -42,6 +42,7 @@ private struct Reply: Decodable {
     private var connection: NWConnection?
     private var buffer = Data()
     private var openLogin = false
+    private var installing = false
     private var lookup: Task<Void, Never>?
 
     static let bundledVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
@@ -75,6 +76,7 @@ private struct Reply: Decodable {
         c.cancel()
         connection = nil
         helper = .connecting
+        busy = installing // the reply it was waiting for is not coming
         log.info("helper connection lost, retrying")
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.connect() }
     }
@@ -171,10 +173,20 @@ private struct Reply: Decodable {
         }
     }
 
+    /// Also repairs a helper that is not responding, since installing again keeps profiles and login.
+    func updateHelper() {
+        guard helper == .ready, !helperOutdated else { return helperCommand("install") }
+        let alert = NSAlert()
+        alert.messageText = "The helper is up to date"
+        alert.informativeText = "It is version \(status.version), the same as the app."
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
+    }
+
     func uninstallHelper() {
         let alert = NSAlert()
         alert.messageText = "Uninstall the helper?"
-        alert.informativeText = "This deletes your imported Windscribe profiles and logs this Mac out of Tailscale. You don't need to uninstall to update. Tailguard shows an Update Helper… button when one is needed."
+        alert.informativeText = "This deletes your imported Windscribe profiles and logs this Mac out of Tailscale. To update the helper, use Update Helper… instead."
         alert.alertStyle = .warning
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Uninstall").hasDestructiveAction = true
@@ -184,6 +196,7 @@ private struct Reply: Decodable {
 
     /// Runs the bundled helper's own install or uninstall command behind the standard macOS admin prompt.
     func helperCommand(_ command: String) {
+        guard !installing else { return }
         let script = """
         on run argv
             do shell script (quoted form of item 1 of argv) & " \(command) --uid " & (item 2 of argv) with administrator privileges
@@ -194,11 +207,13 @@ private struct Reply: Decodable {
         p.arguments = ["-e", script, Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/tailguardd").path, String(getuid())]
         let pipe = Pipe()
         p.standardError = pipe
+        installing = true
         busy = true
         p.terminationHandler = { p in
             let message = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
             let failed = p.terminationStatus != 0
             DispatchQueue.main.async {
+                self.installing = false
                 self.busy = false
                 self.error = failed && !message.contains("-128") ? message : nil // -128: cancelled
                 self.connection?.cancel()
@@ -207,7 +222,7 @@ private struct Reply: Decodable {
                 self.connect()
             }
         }
-        do { try p.run() } catch { busy = false; self.error = error.localizedDescription }
+        do { try p.run() } catch { installing = false; busy = false; self.error = error.localizedDescription }
     }
 
     func copy(_ text: String) {

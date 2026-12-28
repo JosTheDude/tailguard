@@ -54,6 +54,9 @@ struct Popover: View {
                 if client.helperOutdated {
                     Button("Update Helper…") { client.helperCommand("install") }
                 }
+                if client.helper == .connecting {
+                    Button("Reinstall Helper…") { client.helperCommand("install") }.disabled(client.busy)
+                }
                 Divider()
                 if settings {
                     SettingsPane(client: client)
@@ -272,6 +275,7 @@ struct Footer: View {
                     Button("Reconnect") { client.send("reconnect") }
                     Divider()
                     Button("Reset Networking") { client.send("reset") }
+                    Button("Update Helper…") { client.updateHelper() }
                     Button("Uninstall Helper…") { client.uninstallHelper() }
                 }
                 .fixedSize()
