@@ -272,7 +272,7 @@ struct Footer: View {
                     Button("Reconnect") { client.send("reconnect") }
                     Divider()
                     Button("Reset Networking") { client.send("reset") }
-                    Button("Uninstall Helper…") { client.helperCommand("uninstall") }
+                    Button("Uninstall Helper…") { client.uninstallHelper() }
                 }
                 .fixedSize()
             }

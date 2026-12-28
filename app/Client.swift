@@ -101,10 +101,11 @@ private struct Reply: Decodable {
             status = s
             helper = .ready
             if s.windscribeUp != wasUp || s.active != wasActive { checkIP() }
-            if openLogin, let url = URL(string: s.loginURL), url.scheme == "https" {
-                openLogin = false
-                NSWorkspace.shared.open(url)
-            }
+        }
+        // Checked on every reply: if the link already existed, logging in changes nothing and no status follows
+        if openLogin, let url = URL(string: status.loginURL), url.scheme == "https" {
+            openLogin = false
+            NSWorkspace.shared.open(url)
         }
         if let text = reply.diagnostics { copy(text) }
         if let done = reply.done {
@@ -168,6 +169,17 @@ private struct Reply: Decodable {
             }
             send("import", name: url.deletingPathExtension().lastPathComponent, config: text)
         }
+    }
+
+    func uninstallHelper() {
+        let alert = NSAlert()
+        alert.messageText = "Uninstall the helper?"
+        alert.informativeText = "This deletes your imported Windscribe profiles and logs this Mac out of Tailscale. You don't need to uninstall to update. Tailguard shows an Update Helper… button when one is needed."
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Uninstall").hasDestructiveAction = true
+        NSApp.activate(ignoringOtherApps: true)
+        if alert.runModal() == .alertSecondButtonReturn { helperCommand("uninstall") }
     }
 
     /// Runs the bundled helper's own install or uninstall command behind the standard macOS admin prompt.
