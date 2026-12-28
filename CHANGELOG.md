@@ -3,7 +3,9 @@
 ## Unreleased
 
 - WireGuard now works with any provider or your own server, not just Windscribe, including configs that only cover some networks.
-- Added Cisco VPNs (AnyConnect) with web sign-in, alongside the other two. List your own servers in a presets file, and optionally keep a login in the Keychain.
+- Added Cisco VPNs (AnyConnect) with web sign-in, alongside the other two. List your own servers as presets, and optionally keep a login in the Keychain.
+- Settings moved to their own window, with your profiles, Cisco presets and the old Diagnostics menu. Opening Tailguard while it is running shows it. Deleting a profile now asks first.
+- The device list is folded until you open it.
 - Your public IP is now looked up at Cloudflare instead of Windscribe.
 - Existing profiles, settings and the Tailscale login carry over.
 

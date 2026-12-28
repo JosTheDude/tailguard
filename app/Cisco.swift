@@ -29,48 +29,40 @@ struct CiscoServer: Codable, Equatable {
 }
 
 /// A server the user listed in presets.json. Tailguard ships with none.
-struct CiscoPreset: Decodable {
+struct CiscoPreset: Codable, Equatable {
     var name: String, host: String
     var group: String?
     var login: String? // the site whose login form may be filled in with a saved login
 
     static let file = URL.applicationSupportDirectory.appending(path: "Tailguard/presets.json")
-    private static let example = """
-        [
-          {
-            "name": "Example University",
-            "host": "vpn.example.edu",
-            "group": "Students",
-            "login": "login.example.edu"
-          }
-        ]
 
-        """
+    /// Cleans up what was typed, or says what is wrong with it.
+    func checked() throws -> CiscoPreset {
+        var preset = self
+        preset.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !preset.name.isEmpty else { throw CiscoError("A preset needs a name.") }
+        guard let host = CiscoServer(typed: host)?.host else { throw CiscoError("\(self.host) is not a server name.") }
+        preset.host = host
+        if let login {
+            guard let site = CiscoServer(typed: login)?.host else { throw CiscoError("\(login) is not a site name.") }
+            preset.login = site
+        }
+        return preset
+    }
 
     static func load(_ file: URL = file) throws -> [CiscoPreset] {
         guard FileManager.default.fileExists(atPath: file.path) else { return [] }
         guard let presets = try? JSONDecoder().decode([CiscoPreset].self, from: Data(contentsOf: file)) else {
             throw CiscoError("presets.json is not valid. Each preset needs a name and a host.")
         }
-        return try presets.map {
-            var preset = $0
-            guard let host = CiscoServer(typed: preset.host)?.host else { throw CiscoError("presets.json: \(preset.host) is not a server name.") }
-            preset.host = host
-            if let login = preset.login {
-                guard let site = CiscoServer(typed: login)?.host else { throw CiscoError("presets.json: \(login) is not a server name.") }
-                preset.login = site
-            }
-            return preset
-        }
+        do { return try presets.map { try $0.checked() } } catch { throw CiscoError("presets.json: \(error.localizedDescription)") }
     }
 
-    /// Opens the file in the default text editor, starting it with an example.
-    static func edit() throws {
-        if !FileManager.default.fileExists(atPath: file.path) {
-            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try Data(example.utf8).write(to: file)
-        }
-        try Process.run(URL(fileURLWithPath: "/usr/bin/open"), arguments: ["-t", file.path])
+    static func save(_ presets: [CiscoPreset], to file: URL = file) throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try encoder.encode(presets).write(to: file, options: .atomic)
     }
 }
 
@@ -165,6 +157,9 @@ struct SavedLogin: Equatable {
         [kSecClass: kSecClassGenericPassword, kSecAttrService: "Tailguard login for \(site)"]
     }
 
+    /// Does not read the password, so macOS never asks for permission.
+    static func exists(_ site: String) -> Bool { SecItemCopyMatching(item(site) as CFDictionary, nil) == errSecSuccess }
+
     static func load(_ site: String) -> SavedLogin? {
         var found: CFTypeRef?
         let query = item(site).merging([kSecReturnAttributes: true, kSecReturnData: true]) { $1 }
@@ -233,7 +228,7 @@ struct SavedLogin: Equatable {
         guard let site, let typed, typed != saved else { return }
         let alert = NSAlert()
         alert.messageText = "Save your login for \(site)?"
-        alert.informativeText = "Tailguard will keep it in your Keychain and sign in for you, leaving only any second step to you. Diagnostics > Forget Saved Login removes it."
+        alert.informativeText = "Tailguard will keep it in your Keychain and sign in for you, leaving only any second step to you. The key button in Settings > Cisco removes it."
         alert.addButton(withTitle: "Save")
         alert.addButton(withTitle: "Not Now")
         NSApp.activate(ignoringOtherApps: true)

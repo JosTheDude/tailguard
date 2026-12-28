@@ -67,7 +67,11 @@ Most VPN providers let you download one, for example [Windscribe](https://windsc
 
 Works with servers made for Cisco Secure Client (AnyConnect) that sign you in on a web page. You sign in for every session; Tailguard can't reconnect one that has ended.
 
-**Presets.** To put servers in the menu by name, choose **Edit Presets…**. It opens `~/Library/Application Support/Tailguard/presets.json`:
+**Presets.** To put servers in the menu by name, add them in **Settings → Cisco**. Only a name and a server are required.
+
+A preset's **login site** is the one your sign-in page is on. With it, Tailguard offers to keep that login in your Keychain and fill it in next time, leaving only a second step such as Duo to you. It works on pages that ask for the name and password together.
+
+Presets are kept in `~/Library/Application Support/Tailguard/presets.json`. The file holds no secrets, so you can share it with others on the same VPN, or edit it by hand:
 
 ```json
 [
@@ -79,10 +83,6 @@ Works with servers made for Cisco Secure Client (AnyConnect) that sign you in on
   }
 ]
 ```
-
-Only `name` and `host` are required. Changes show up the next time you open the menu. The file holds no secrets, so you can share it with others on the same VPN.
-
-`login` is the site your sign-in page is on. With it, Tailguard offers to keep that login in your Keychain and fill it in next time, leaving only a second step such as Duo to you. It works on pages that ask for the name and password together.
 
 > [!NOTE]
 > Only one real server has been tried so far. Not supported: servers that check your device with Cisco's software, groups that send all your traffic through the server, sign-in without a web page, custom ports and IPv6. Tailguard says so instead of connecting.
@@ -133,7 +133,7 @@ flowchart LR
 
 ## Uninstall
 
-Choose **Diagnostics → Uninstall Helper…**, then delete the app. That removes the helper, saved profiles and this Mac's Tailscale keys. If you saved a Cisco login, choose **Diagnostics → Forget Saved Login** first. Your presets stay in `~/Library/Application Support/Tailguard`. Remove the device from your [Tailscale admin console](https://login.tailscale.com/admin/machines) too.
+Choose **Settings → Helper → Uninstall…**, then delete the app. That removes the helper, saved profiles and this Mac's Tailscale keys. If you saved a Cisco login, forget it with the key button in **Settings → Cisco** first. Your presets stay in `~/Library/Application Support/Tailguard`. Remove the device from your [Tailscale admin console](https://login.tailscale.com/admin/machines) too.
 
 If you're stuck without a network, this does the same from Terminal:
 

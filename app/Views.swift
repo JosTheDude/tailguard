@@ -1,4 +1,3 @@
-import ServiceManagement
 import SwiftUI
 
 extension Status {
@@ -46,7 +45,6 @@ extension Status {
 
 struct Popover: View {
     @ObservedObject var client: Client
-    @State var settings = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -61,21 +59,17 @@ struct Popover: View {
                     Button("Reinstall Helper…") { client.helperCommand("install") }.disabled(client.busy)
                 }
                 Divider()
-                if settings {
-                    SettingsPane(client: client)
-                } else {
-                    WireGuardSection(client: client)
-                    Divider()
-                    TailscaleSection(client: client)
-                    Divider()
-                    CiscoSection(client: client)
-                }
+                WireGuardSection(client: client)
+                Divider()
+                TailscaleSection(client: client)
+                Divider()
+                CiscoSection(client: client)
             }
             if let error = client.error {
                 Label(error, systemImage: "exclamationmark.triangle").font(.callout).fixedSize(horizontal: false, vertical: true)
             }
             Divider()
-            Footer(client: client, settings: $settings)
+            Footer(client: client)
         }
         .padding(14)
         .frame(width: 320)
@@ -163,6 +157,7 @@ struct WireGuardSection: View {
                         }
                         Divider()
                         Button("Import Profile…") { client.importProfiles() }
+                        Button("Manage Profiles…") { client.openSettings(.wireguard) }
                     }
                     .fixedSize()
                 }
@@ -178,6 +173,7 @@ struct WireGuardSection: View {
 
 struct TailscaleSection: View {
     @ObservedObject var client: Client
+    @AppStorage("showDevices") private var showDevices = false
     var body: some View {
         let s = client.status
         VStack(alignment: .leading, spacing: 8) {
@@ -189,7 +185,22 @@ struct TailscaleSection: View {
             case "Running":
                 Fact(label: "Tailnet", value: s.tailnet)
                 Fact(label: "This Mac", value: s.selfIP)
-                if s.devices.count > 12 {
+                if !s.devices.isEmpty {
+                    Button { showDevices.toggle() } label: {
+                        HStack(spacing: 6) {
+                            Text("Devices").foregroundStyle(.secondary)
+                            Spacer()
+                            Text("\(s.devices.count(where: \.online)) online")
+                            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                                .rotationEffect(.degrees(showDevices ? 90 : 0))
+                        }
+                        .font(.callout).contentShape(.rect)
+                    }
+                    .buttonStyle(.plain).accessibilityValue(showDevices ? "Expanded" : "Collapsed")
+                }
+                if !showDevices {
+                    EmptyView()
+                } else if s.devices.count > 12 {
                     // Runs into the popover's 14 pt padding so the scroll bar misses the copy buttons
                     ScrollView { DeviceList(client: client).padding(.trailing, 14) }.frame(height: 300).padding(.trailing, -14)
                 } else {
@@ -228,7 +239,7 @@ struct CiscoSection: View {
                     }
                     if !client.presets.isEmpty { Divider() }
                     Button("Other Server…") { client.typeServer() }
-                    Button("Edit Presets…") { client.editPresets() }
+                    Button("Manage Presets…") { client.openSettings(.cisco) }
                 }
                 .fixedSize()
             }
@@ -284,64 +295,11 @@ struct DeviceList: View {
     }
 }
 
-struct SettingsPane: View {
-    @ObservedObject var client: Client
-    @State private var atLogin = SMAppService.mainApp.status == .enabled
-
-    var body: some View {
-        let s = client.status
-        VStack(alignment: .leading, spacing: 10) {
-            Row(title: "Privacy mode", key: "privacy", value: s.privacy, client: client)
-            Text("Blocks public traffic whenever WireGuard is not carrying it, even if you turned WireGuard off.")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            Row(title: "Allow local network in privacy mode", key: "lan", value: s.lan, client: client)
-            Row(title: "Reconnect automatically", key: "reconnect", value: s.reconnect, client: client)
-            HStack {
-                Text("Open at login")
-                Spacer()
-                Toggle("Open at login", isOn: $atLogin).toggleStyle(.switch).labelsHidden().controlSize(.small)
-                    .onChange(of: atLogin) { _, on in
-                        do { if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() } }
-                        catch { client.error = error.localizedDescription }
-                    }
-            }
-            Divider()
-            HStack {
-                Text("Profiles").font(.headline)
-                Spacer()
-                Button("Import…") { client.importProfiles() }
-            }
-            ForEach(s.profiles, id: \.self) { name in
-                HStack {
-                    Text(name).lineLimit(1)
-                    Spacer()
-                    Button { client.send("delete", name: name) } label: { Image(systemName: "trash") }
-                        .buttonStyle(.borderless).accessibilityLabel("Delete \(name)")
-                }
-                .font(.callout)
-            }
-        }
-    }
-}
-
 struct Footer: View {
     @ObservedObject var client: Client
-    @Binding var settings: Bool
     var body: some View {
         HStack {
-            if client.helper != .missing {
-                Button(settings ? "Done" : "Settings") { settings.toggle() }
-                Menu("Diagnostics") {
-                    Button("Copy Redacted Report") { client.send("diagnostics") }
-                    Button("Reconnect") { client.send("reconnect") }
-                    Divider()
-                    if let site = client.loginSite { Button("Forget Saved Login") { SavedLogin.forget(site) } }
-                    Button("Reset Networking") { client.send("reset") }
-                    Button("Update Helper…") { client.updateHelper() }
-                    Button("Uninstall Helper…") { client.uninstallHelper() }
-                }
-                .fixedSize()
-            }
+            Button("Settings…") { client.openSettings(client.pane) }
             Spacer()
             Button("Quit") { client.quit() }.keyboardShortcut("q")
         }

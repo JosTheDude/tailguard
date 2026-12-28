@@ -8,7 +8,7 @@ Please report vulnerabilities privately through [GitHub security advisories](htt
 - **Keys.** WireGuard profiles and Tailscale state are stored root-only in `/Library/Application Support/Tailguard/state`. Keys are never logged, sent to the app or put in diagnostics. Delete the `.conf` you imported once you're done with it.
 - **Profiles.** Script hooks such as `PostUp` are rejected, never run.
 - **Cisco sessions.** You sign in on the server's own page, in a window inside the app. The session token goes to `openconnect` over a pipe and is never written to disk. Turning it off logs the session out. `openconnect` runs as root.
-- **Saved Cisco logins.** Only for a preset with a `login` site, and only if you say yes, your username and password are kept in your login Keychain. They are stored for that one site and only ever filled in there, over HTTPS. **Diagnostics > Forget Saved Login** deletes them.
+- **Saved Cisco logins.** Only for a preset with a `login` site, and only if you say yes, your username and password are kept in your login Keychain. They are stored for that one site and only ever filled in there, over HTTPS. The key button in **Settings > Cisco** deletes them.
 - **What the Cisco server controls.** It chooses which addresses and domain names go through it. Tailguard refuses groups that take all traffic, any route wider than a /8, tailnet addresses and names, and whole suffixes such as `com`. Beyond that you are trusting whoever runs it.
 - **Diagnostics.** Reports hide public and tailnet addresses, hardware addresses and tailnet names, but may name your Cisco VPN server. Read one before posting it.
 

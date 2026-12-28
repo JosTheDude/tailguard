@@ -41,7 +41,7 @@ cask "tailguard" do
       trash:  "~/Library/Preferences/io.github.josthedude.Tailguard.plist"
 
   caveats <<~EOS
-    Before uninstalling, choose Diagnostics > Uninstall Helper in the app,
+    Before uninstalling, choose Settings > Helper > Uninstall in the app,
     or use: brew uninstall --zap tailguard
   EOS
 end

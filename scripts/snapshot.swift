@@ -1,4 +1,5 @@
-// Renders the popover with sample data, for checking layout and for docs/. Run scripts/snapshot.sh.
+// Renders the popover and the preset editor with sample data, for checking layout and for docs/. Run scripts/snapshot.sh.
+// The settings window is missing because macOS only draws its sidebar on a real screen.
 import SwiftUI
 
 @main @MainActor struct Snapshot {
@@ -22,8 +23,12 @@ import SwiftUI
         var fresh = Status()
         fresh.version = Client.bundledVersion; fresh.tailscale = true; fresh.tailscaleState = "NeedsLogin"; fresh.state = "partial"
         let out = CommandLine.arguments[1]
-        for (name, status, settings, dark) in [("connected", up, false, false), ("connected-dark", up, false, true),
-                                               ("blocked", blocked, false, true), ("first-run", fresh, false, false), ("settings", up, true, false)] {
+        let editor = NSHostingView(rootView: PresetEditor(preset: CiscoPreset(name: "Example University", host: "vpn.example.edu", group: "Students", login: "login.example.edu"), isNew: false) { _ in }.background(Color(nsColor: .windowBackgroundColor)))
+        editor.frame.size = editor.fittingSize
+        save(editor, "\(out)/preset-editor.png")
+        for (name, status, dark) in [("connected", up, false), ("connected-dark", up, true),
+                                               ("blocked", blocked, true), ("first-run", fresh, false), ("devices", up, false)] {
+            UserDefaults.standard.set(name == "devices", forKey: "showDevices")
             let client = Client()
             client.status = status
             client.helper = .ready
@@ -31,7 +36,7 @@ import SwiftUI
             var server = CiscoServer(host: "vpn.example.edu", group: "Students")
             server.groups = ["Staff", "Students"]
             client.server = name == "first-run" ? nil : server
-            let view = NSHostingView(rootView: Popover(client: client, settings: settings).background(Color(nsColor: .windowBackgroundColor)))
+            let view = NSHostingView(rootView: Popover(client: client).background(Color(nsColor: .windowBackgroundColor)))
             view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             view.frame.size = view.fittingSize
             let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
@@ -41,12 +46,18 @@ import SwiftUI
             client.status = status; client.helper = .ready; client.publicIP = "203.0.113.24"
             RunLoop.main.run(until: .now + 0.2)
             view.frame.size = view.fittingSize
-            let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(view.bounds.width * 2), pixelsHigh: Int(view.bounds.height * 2),
-                                       bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
-                                       colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
-            rep.size = view.bounds.size
-            view.cacheDisplay(in: view.bounds, to: rep)
-            try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: "\(out)/\(name).png"))
+            save(view, "\(out)/\(name).png")
         }
+    }
+
+    static func save(_ view: NSView, _ path: String) {
+        view.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: .now + 0.4)
+        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(view.bounds.width * 2), pixelsHigh: Int(view.bounds.height * 2),
+                                   bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                   colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        rep.size = view.bounds.size
+        view.cacheDisplay(in: view.bounds, to: rep)
+        try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: path))
     }
 }

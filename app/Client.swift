@@ -51,6 +51,8 @@ private struct OldReply: Decodable {
     private var installing = false
     private var lookup: Task<Void, Never>?
     private var signIn: CiscoWindow?
+    @Published var pane = Pane.general
+    var openSettings: (Pane) -> Void = { _ in } // set by MenuBar, which owns the window
     @Published var signingIn = false
     @Published var presets: [CiscoPreset] = []
     @Published var presetsError = ""
@@ -164,8 +166,16 @@ private struct OldReply: Decodable {
         do { (presets, presetsError) = (try CiscoPreset.load(), "") } catch { (presets, presetsError) = ([], error.localizedDescription) }
     }
 
-    func editPresets() {
-        do { try CiscoPreset.edit() } catch { self.error = error.localizedDescription }
+    func savePresets(_ new: [CiscoPreset]) throws {
+        try CiscoPreset.save(new)
+        // A login no preset can use any more should not stay behind
+        for site in Set(presets.compactMap(\.login)).subtracting(new.compactMap(\.login)) { SavedLogin.forget(site) }
+        presets = new
+    }
+
+    func forgetLogin(_ site: String) {
+        SavedLogin.forget(site)
+        objectWillChange.send() // the Keychain is not observed
     }
 
     func typeServer() {

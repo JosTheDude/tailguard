@@ -1,0 +1,292 @@
+import ServiceManagement
+import SwiftUI
+
+enum Pane: String, CaseIterable, Identifiable {
+    case general = "General", wireguard = "WireGuard", cisco = "Cisco", helper = "Helper"
+    var id: Self { self }
+    var symbol: String {
+        switch self {
+        case .general: "gearshape"
+        case .wireguard: "globe"
+        case .cisco: "building.2"
+        case .helper: "wrench.and.screwdriver"
+        }
+    }
+}
+
+struct SettingsView: View {
+    @ObservedObject var client: Client
+
+    var body: some View {
+        NavigationSplitView {
+            List(Pane.allCases, selection: Binding(get: { client.pane }, set: { client.pane = $0 ?? client.pane })) {
+                Label($0.rawValue, systemImage: $0.symbol)
+            }
+            .navigationSplitViewColumnWidth(180)
+            .toolbar(removing: .sidebarToggle)
+        } detail: {
+            Group {
+                switch client.pane {
+                case .general: GeneralPane(client: client)
+                case .wireguard: WireGuardPane(client: client)
+                case .cisco: CiscoPane(client: client)
+                case .helper: HelperPane(client: client)
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle(client.pane.rawValue)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if let error = client.error {
+                    HStack {
+                        Label(error, systemImage: "exclamationmark.triangle").fixedSize(horizontal: false, vertical: true)
+                        Spacer()
+                        Button("Dismiss") { client.error = nil }
+                    }
+                    .font(.callout).padding(12).background(.bar)
+                }
+            }
+        }
+        .frame(minWidth: 640, minHeight: 420)
+    }
+}
+
+private struct GeneralPane: View {
+    @ObservedObject var client: Client
+    @State private var atLogin = SMAppService.mainApp.status == .enabled
+
+    private func setting(_ key: String, _ value: Bool) -> Binding<Bool> {
+        Binding(get: { value }, set: { client.set(key, $0) })
+    }
+
+    var body: some View {
+        let s = client.status
+        Form {
+            Section("Privacy") {
+                Toggle(isOn: setting("privacy", s.privacy)) {
+                    Text("Privacy mode")
+                    Text("Blocks public traffic whenever WireGuard is not carrying it, even if you turned WireGuard off.")
+                }
+                .accessibilityLabel("Privacy mode")
+                Toggle(isOn: setting("lan", s.lan)) {
+                    Text("Allow local network in privacy mode")
+                    Text("Keeps printers, AirDrop and your router reachable.")
+                }
+                .accessibilityLabel("Allow local network in privacy mode")
+            }
+            .disabled(client.helper != .ready)
+            Section("Connection") {
+                Toggle(isOn: setting("reconnect", s.reconnect)) {
+                    Text("Reconnect automatically")
+                    Text("Retries WireGuard after failures, sleep and network changes.")
+                }
+                .accessibilityLabel("Reconnect automatically")
+                .disabled(client.helper != .ready)
+                Toggle("Open at login", isOn: $atLogin)
+                    .onChange(of: atLogin) { _, on in
+                        do { if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() } }
+                        catch { client.error = error.localizedDescription }
+                    }
+            }
+        }
+    }
+}
+
+private struct WireGuardPane: View {
+    @ObservedObject var client: Client
+    @State private var deleting: String?
+
+    var body: some View {
+        let s = client.status
+        Form {
+            Section {
+                if s.profiles.isEmpty {
+                    Text("No profiles yet. Import a WireGuard config from your VPN provider or your own server.").foregroundStyle(.secondary)
+                }
+                ForEach(s.profiles, id: \.self) { name in
+                    HStack {
+                        Button { if name != s.active { client.send("profile", name: name) } } label: {
+                            HStack {
+                                Image(systemName: name == s.active ? "checkmark.circle.fill" : "circle")
+                                    .foregroundStyle(name == s.active ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
+                                Text(name).lineLimit(1)
+                                Spacer()
+                            }
+                            .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(name).accessibilityAddTraits(name == s.active ? .isSelected : [])
+                        Button { deleting = name } label: { Image(systemName: "trash") }
+                            .buttonStyle(.borderless).help("Delete").accessibilityLabel("Delete \(name)")
+                    }
+                }
+            } header: {
+                HStack {
+                    Text("Profiles")
+                    Spacer()
+                    Button("Import…", systemImage: "plus") { client.importProfiles() }.controlSize(.small)
+                }
+            } footer: {
+                if !s.profiles.isEmpty { Text("Click a profile to use it.").foregroundStyle(.secondary) }
+            }
+            .disabled(client.helper != .ready)
+        }
+        .confirmationDialog("Delete \(deleting ?? "")?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+                            presenting: deleting) { name in
+            Button("Delete", role: .destructive) { client.send("delete", name: name) }
+        } message: { _ in Text("Its keys are deleted too. To use it again, you need the original config file.") }
+    }
+}
+
+private struct CiscoPane: View {
+    @ObservedObject var client: Client
+    @State private var editing: Edit?
+    @State private var deleting: Int?
+
+    private struct Edit: Identifiable {
+        let index: Int? // nil for a new one
+        var id: Int { index ?? -1 }
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                if !client.presetsError.isEmpty {
+                    Label(client.presetsError, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
+                } else if client.presets.isEmpty {
+                    Text("No presets yet. Add the servers you use to pick them by name.").foregroundStyle(.secondary)
+                }
+                ForEach(client.presets.indices, id: \.self) { i in
+                    let preset = client.presets[i]
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(preset.name).lineLimit(1)
+                            Text([preset.host, preset.group].compactMap { $0 }.joined(separator: " · "))
+                                .font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                        Spacer()
+                        if let site = preset.login, SavedLogin.exists(site) {
+                            Button { client.forgetLogin(site) } label: { Image(systemName: "key") }
+                                .help("Forget the saved login for \(site)").accessibilityLabel("Forget saved login for \(preset.name)")
+                        }
+                        Button { editing = Edit(index: i) } label: { Image(systemName: "pencil") }
+                            .help("Edit").accessibilityLabel("Edit \(preset.name)")
+                        Button { deleting = i } label: { Image(systemName: "trash") }
+                            .help("Delete").accessibilityLabel("Delete \(preset.name)")
+                    }
+                    .buttonStyle(.borderless)
+                }
+            } header: {
+                HStack {
+                    Text("Presets")
+                    Spacer()
+                    // Saving over a file that could not be read would lose it
+                    Button("Add…", systemImage: "plus") { editing = Edit(index: nil) }.controlSize(.small).disabled(!client.presetsError.isEmpty)
+                }
+            } footer: {
+                HStack {
+                    Text("Presets hold no passwords, so the file is safe to share.").foregroundStyle(.secondary)
+                    Spacer()
+                    if FileManager.default.fileExists(atPath: CiscoPreset.file.path) {
+                        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([CiscoPreset.file]) }.controlSize(.small)
+                    }
+                }
+            }
+        }
+        .sheet(item: $editing) { edit in
+            PresetEditor(preset: edit.index.map { client.presets[$0] } ?? CiscoPreset(name: "", host: ""), isNew: edit.index == nil) { preset in
+                var all = client.presets
+                if let i = edit.index { all[i] = preset } else { all.append(preset) }
+                try client.savePresets(all)
+            }
+        }
+        .confirmationDialog("Delete \(deleting.map { client.presets[$0].name } ?? "")?",
+                            isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting) { i in
+            Button("Delete", role: .destructive) {
+                var all = client.presets
+                all.remove(at: i)
+                do { try client.savePresets(all) } catch { client.error = error.localizedDescription }
+            }
+        } message: { _ in Text("A login saved for it is forgotten too.") }
+    }
+}
+
+struct PresetEditor: View {
+    @State var preset: CiscoPreset
+    let isNew: Bool
+    let save: (CiscoPreset) throws -> Void
+    @State private var error = ""
+    @Environment(\.dismiss) private var dismiss
+
+    private func optional(_ path: WritableKeyPath<CiscoPreset, String?>) -> Binding<String> {
+        Binding(get: { preset[keyPath: path] ?? "" }, set: { preset[keyPath: path] = $0.isEmpty ? nil : $0 })
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Form {
+                Section(isNew ? "New Preset" : "Edit Preset") {
+                    TextField("Name", text: $preset.name, prompt: Text("Example University"))
+                    TextField("Server", text: $preset.host, prompt: Text("vpn.example.edu"))
+                    TextField("Group", text: optional(\.group), prompt: Text("Server's default"))
+                }
+                Section {
+                    TextField("Login site", text: optional(\.login), prompt: Text("login.example.edu"))
+                } footer: {
+                    Text("Optional. The site your sign-in page is on. Tailguard can then keep your login in your Keychain and fill it in there.")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .formStyle(.grouped)
+            HStack {
+                Text(error).foregroundStyle(.red).font(.callout).fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Save") {
+                    do {
+                        try save(preset.checked())
+                        dismiss()
+                    } catch { self.error = error.localizedDescription }
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(preset.name.isEmpty || preset.host.isEmpty)
+            }
+            .padding([.horizontal, .bottom], 20)
+        }
+        .frame(width: 420, height: 330)
+    }
+}
+
+private struct HelperPane: View {
+    @ObservedObject var client: Client
+
+    private func row(_ title: String, _ detail: String, _ button: String, role: ButtonRole? = nil, action: @escaping () -> Void) -> some View {
+        LabeledContent {
+            Button(button, role: role, action: action)
+        } label: {
+            Text(title)
+            Text(detail)
+        }
+    }
+
+    var body: some View {
+        let ready = client.helper == .ready
+        Form {
+            Section("Troubleshooting") {
+                row("Reconnect", "Restarts the tunnels that are on.", "Reconnect") { client.send("reconnect") }
+                row("Report", "Hides your addresses and tailnet names. Read it before you post it.", "Copy") { client.send("diagnostics") }
+                row("Reset networking", "Turns off every tunnel and privacy mode.", "Reset") { client.send("reset") }
+            }
+            .disabled(!ready)
+            Section("Background helper") {
+                if client.helper == .missing {
+                    row("Not installed", "It manages routes, DNS and the firewall.", "Install…") { client.helperCommand("install") }
+                } else {
+                    row(ready ? "Version \(client.status.version)" : "Not responding", "It manages routes, DNS and the firewall.",
+                        ready ? "Update…" : "Reinstall…") { client.updateHelper() }
+                    row("Uninstall", "Deletes your WireGuard profiles and logs this Mac out of Tailscale.", "Uninstall…", role: .destructive) { client.uninstallHelper() }
+                }
+            }
+            .disabled(client.busy)
+        }
+    }
+}
