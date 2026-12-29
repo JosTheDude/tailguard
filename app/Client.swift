@@ -317,7 +317,10 @@ private struct OldReply: Decodable {
     }
 
     static func newer(_ latest: String?, than current: String) -> String? {
-        latest.flatMap { $0.compare(current, options: .numeric) == .orderedDescending ? $0 : nil }
+        guard let latest else { return nil }
+        let parts = current.split(separator: "-", maxSplits: 1) // a beta such as 0.4.0-beta.1 comes before 0.4.0
+        let order = latest.compare(String(parts[0]), options: .numeric)
+        return order == .orderedDescending || (order == .orderedSame && parts.count > 1) ? latest : nil
     }
 
     /// GitHub redirects this address to the newest release, whose tag is the version. Only a check you asked for reports a failure.

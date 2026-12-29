@@ -8,6 +8,7 @@ import SwiftUI
         app.setActivationPolicy(.accessory)
         precondition(Client.newer("0.10.0", than: "0.9.1") == "0.10.0")
         precondition(Client.newer("0.3.0", than: "0.3.0") == nil && Client.newer("0.2.9", than: "0.3.0") == nil && Client.newer(nil, than: "0.3.0") == nil)
+        precondition(Client.newer("0.4.0", than: "0.4.0-beta.1") == "0.4.0" && Client.newer("0.3.0", than: "0.4.0-beta.1") == nil)
         var up = Status()
         up.version = Client.bundledVersion
         up.state = "connected"
