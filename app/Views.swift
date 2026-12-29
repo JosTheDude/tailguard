@@ -322,7 +322,7 @@ struct CiscoSection: View {
                     }
                     Button("Manage Presets…") { client.openSettings(.cisco) }
                 }
-                .fixedSize()
+                .fixedSize().disabled(client.signingIn)
             }
             .font(.callout)
             if let kind = client.server?.kind {
@@ -344,7 +344,7 @@ struct CiscoSection: View {
                     Menu(server.group ?? "Choose…") {
                         ForEach(server.groups, id: \.self) { name in Button(name) { client.useGroup(name) } }
                     }
-                    .fixedSize()
+                    .fixedSize().disabled(client.signingIn)
                 }
                 .font(.callout)
             }
@@ -365,7 +365,7 @@ struct CiscoSection: View {
                 .font(.callout)
             }
         }
-        .disabled(client.helper != .ready || client.signingIn)
+        .disabled(client.helper != .ready)
     }
 }
 

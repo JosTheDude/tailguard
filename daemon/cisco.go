@@ -138,7 +138,9 @@ func parseCisco(host string, env map[string]string) (n ciscoNet, err error) {
 		if err != nil || cgnat.Contains(a) { // tailnet addresses, MagicDNS included, belong to tailscaled
 			return n, errors.New("the server sent a bad DNS server")
 		}
-		n.dns = append(n.dns, a)
+		if a.Is4() { // openconnect lists IPv6 servers here too, and the tunnel cannot reach them
+			n.dns = append(n.dns, a)
+		}
 	}
 	// The organisation's own domain always counts: servers often leave it out and rely on taking over all DNS
 	names := strings.FieldsFunc(env["CISCO_SPLIT_DNS"]+" "+env["CISCO_DEF_DOMAIN"], func(r rune) bool { return r == ',' || r == ' ' })

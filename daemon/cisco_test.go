@@ -28,7 +28,7 @@ func TestMain(m *testing.M) {
 
 func TestParseCisco(t *testing.T) {
 	good := map[string]string{
-		"INTERNAL_IP4_ADDRESS": "172.19.1.2", "INTERNAL_IP4_MTU": "1390", "INTERNAL_IP4_DNS": "198.18.1.10 198.18.1.11",
+		"INTERNAL_IP4_ADDRESS": "172.19.1.2", "INTERNAL_IP4_MTU": "1390", "INTERNAL_IP4_DNS": "198.18.1.10 2001:db8::1 198.18.1.11",
 		"CISCO_SPLIT_INC": "2", "CISCO_SPLIT_INC_0_ADDR": "198.18.0.0", "CISCO_SPLIT_INC_0_MASKLEN": "16",
 		"CISCO_DEF_DOMAIN": "AD.example.org", "CISCO_SPLIT_DNS": "lab.internal,com,co.uk,../passwd,x.ts.net,example.edu",
 		"CISCO_SPLIT_INC_1_ADDR": "100.64.0.0", "CISCO_SPLIT_INC_1_MASKLEN": "10",

@@ -80,6 +80,7 @@ private struct OldReply: Decodable {
     private var installing = false
     private var lookup: Task<Void, Never>?
     private var signIn: CiscoWindow?
+    private var signInTask: Task<Void, Never>?
     @Published var pane = Pane.general
     var openSettings: (Pane) -> Void = { _ in } // set by MenuBar, which owns the window
     @Published var signingIn = false
@@ -277,6 +278,7 @@ private struct OldReply: Decodable {
 
     /// Turning it on resumes a session that is still signed in, and otherwise opens the server's login page.
     func setCisco(_ on: Bool) {
+        if signingIn { return cancelSignIn() }
         resuming = on && status.ciscoKept
         if resuming { send("cisco-resume") } else if on { signInCisco() } else { send("cisco") }
     }
@@ -286,18 +288,23 @@ private struct OldReply: Decodable {
         if status.cisco || status.ciscoKept { send("cisco-logout") }
     }
 
+    private func cancelSignIn() {
+        signInTask?.cancel()
+        signIn?.close()
+    }
+
     private func signInCisco() {
         resuming = false
         guard !signingIn, let server else { return }
         signingIn = true
         error = nil
-        Task {
+        signInTask = Task {
             defer { signingIn = false; signIn = nil }
             do {
-                guard let session = try await session(server) else { return }
+                guard let session = try await session(server), !Task.isCancelled else { return }
                 send("cisco", key: server.kind.rawValue, name: session.host, config: session.token)
                 try signIn?.offerToSave()
-            } catch { self.error = error.localizedDescription }
+            } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
         }
     }
 
@@ -343,7 +350,7 @@ private struct OldReply: Decodable {
         let fields = NSView(frame: NSRect(x: 0, y: 0, width: 260, height: 56))
         [user, password].forEach(fields.addSubview)
         alert.messageText = "Sign in to \(server.host)"
-        alert.informativeText = "Your password goes to this server and is not saved."
+        alert.informativeText = "Your password goes to this server\(server.kind == .globalprotect ? " and the gateway it picks," : "") and is not saved."
         alert.accessoryView = fields
         alert.window.initialFirstResponder = user
         alert.addButton(withTitle: "Sign In")
@@ -382,6 +389,7 @@ private struct OldReply: Decodable {
 
     /// Quitting puts the network back first. If the helper is gone there is nothing to wait for.
     func quit() {
+        cancelSignIn()
         if helper == .ready { send("pause") } else { NSApp.terminate(nil) }
     }
 
