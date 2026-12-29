@@ -83,7 +83,8 @@ private struct OldReply: Decodable {
     private var signIn: CiscoWindow?
     private var signInTask: Task<Void, Never>?
     @Published var pane = Pane.general
-    var openSettings: (Pane) -> Void = { _ in } // set by MenuBar, which owns the window
+    var openSettings: (Pane) -> Void = { _ in } // set by MenuBar, which owns the windows
+    var openSetup: () -> Void = {}
     @Published var signingIn = false
     @Published var presets: [CiscoPreset] = []
     @Published var presetsError = ""
@@ -190,6 +191,7 @@ private struct OldReply: Decodable {
 
     /// Turns Tailscale on and opens the login page once it is ready for one.
     func startTailscale() {
+        if status.tailscaleState == "NeedsLogin" { return login() }
         set("tailscale", true)
         startingTailscale = true
     }

@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- New users are walked through setup: installing the helper, quitting other VPN apps, and picking what to use first. The panel opens by itself the first time.
+- A setup window walks new users through installing the helper, quitting other VPN apps and picking what to use first. It opens by itself the first time, and from Settings > General.
+- Settings has clearer icons and shows the current state at the top.
 
 ## 0.4.0-beta.2 - 2026-12-29
 

@@ -58,14 +58,17 @@ import SwiftUI
         let editor = NSHostingView(rootView: PresetEditor(preset: CiscoPreset(name: "Example University", host: "vpn.example.edu", group: "Students", login: "login.example.edu"), isNew: false) { _ in }.background(Color(nsColor: .windowBackgroundColor)))
         editor.frame.size = editor.fittingSize
         save(editor, "\(out)/preset-editor.png")
-        for (name, step) in [("setup-1", AnyView(InstallStep(client: new))), ("setup-2", AnyView(QuitStep(names: ["Tailscale", "Windscribe"], quit: {}, skip: {}))),
-                             ("setup-3", AnyView(PickStep(client: new) {}))] {
-            for dark in [false, true] {
-                let view = NSHostingView(rootView: step.padding(14).frame(width: 320).background(Color(nsColor: .windowBackgroundColor)))
-                view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-                view.frame.size = view.fittingSize
-                save(view, "\(out)/\(name)\(dark ? "-dark" : "").png")
-            }
+        app.applicationIconImage = NSImage(contentsOfFile: "Resources/AppIcon.icns")
+        new.helper = .missing
+        for (name, page, kind) in [("welcome", Setup.Page.welcome, Setup.Kind?.none), ("helper", .helper, nil), ("pick", .pick, nil), ("login", .login, .tailscale), ("done", .done, .tailscale)] {
+            let view = NSHostingView(rootView: Setup(client: new, finish: {}, raise: {}, page: page, picked: kind))
+            view.appearance = NSAppearance(named: name == "pick" || name == "done" ? .darkAqua : .aqua)
+            view.frame.size = view.fittingSize
+            let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
+            window.appearance = view.appearance
+            window.contentView = view
+            RunLoop.main.run(until: .now + 1.3) // the lanes draw in first
+            save(view, "\(out)/setup-\(name).png")
         }
         for (name, status, dark) in [("connected", up, false), ("connected-dark", up, true),
                                                ("blocked", blocked, true), ("first-run", fresh, false), ("devices", up, false),

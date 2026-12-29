@@ -16,12 +16,13 @@ struct TailguardApp: App {
 }
 
 /// An NSPopover rather than MenuBarExtra, whose window can keep an old size when the content changes.
-@MainActor final class MenuBar: NSObject, NSApplicationDelegate {
+@MainActor final class MenuBar: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let client = Client()
     let popover = NSPopover()
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private var updates: AnyCancellable?
-    private var settingUp = false
+    private var setup: NSWindow?
+    private var checkedSetup = false
     private lazy var settings: NSWindow = {
         let content = NSHostingController(rootView: SettingsView(client: client))
         content.sceneBridgingOptions = [.title, .toolbars]
@@ -47,21 +48,49 @@ struct TailguardApp: App {
         updates = client.$status.combineLatest(client.$helper).sink { [weak self] status, helper in
             self?.item.button?.image = NSImage(systemSymbolName: helper == .ready ? status.symbol : "shield.slash",
                                                accessibilityDescription: "Tailguard: \(status.title)")
-            if helper == .ready, self?.settingUp == true { self?.showSetup() } // the password prompt closed the panel
+            if helper == .ready { DispatchQueue.main.async { self?.offerSetup() } } // after the client has its new values
         }
         client.openSettings = { [weak self] in self?.showSettings($0) }
+        client.openSetup = { [weak self] in self?.showSetup() }
         client.connect()
-        settingUp = client.helper == .missing || UserDefaults.standard.bool(forKey: "showSetup")
-        if client.helper == .missing { showSetup() }
+        if client.helper == .missing { offerSetup() }
     }
 
-    /// A new user may not notice a menu bar icon, so the panel opens itself. It waits for macOS to place the icon.
-    private func showSetup() {
-        if client.helper != .missing { settingUp = false }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-            if !self.popover.isShown { self.toggle() }
-            self.popover.behavior = .semitransient // a transient one closes at once if macOS does not give the app focus
+    /// Once per launch, for someone who has nothing set up and has not closed the setup window before.
+    private func offerSetup() {
+        guard !checkedSetup else { return }
+        checkedSetup = true
+        if client.helper == .missing || client.isNew && !UserDefaults.standard.bool(forKey: "setupSeen") { showSetup() }
+    }
+
+    func showSetup() {
+        popover.performClose(nil)
+        if setup == nil {
+            let content = NSHostingController(rootView: Setup(client: client, finish: { [weak self] in
+                self?.setup?.close()
+                self?.toggle()
+            }, raise: { [weak self] in self?.showSetup() }))
+            content.safeAreaRegions = [] // or the window grows by the height of its title bar
+            let window = NSWindow(contentViewController: content)
+            window.styleMask = [.titled, .closable, .fullSizeContentView]
+            window.titlebarAppearsTransparent = true
+            window.titleVisibility = .hidden
+            window.title = "Set Up Tailguard"
+            for button in [NSWindow.ButtonType.miniaturizeButton, .zoomButton] { window.standardWindowButton(button)?.isHidden = true }
+            window.isMovableByWindowBackground = true
+            window.isReleasedWhenClosed = false
+            window.delegate = self
+            window.center()
+            setup = window
         }
+        NSApp.activate(ignoringOtherApps: true)
+        setup?.makeKeyAndOrderFront(nil)
+        setup?.orderFrontRegardless() // macOS does not always let an app take the focus
+    }
+
+    func windowWillClose(_: Notification) {
+        setup = nil
+        if client.helper == .ready { UserDefaults.standard.set(true, forKey: "setupSeen") }
     }
 
     /// Opening the app again while it runs, which also helps when the menu bar icon is hidden.
@@ -83,7 +112,6 @@ struct TailguardApp: App {
         if popover.isShown { return popover.performClose(nil) }
         client.opened()
         NSApp.activate(ignoringOtherApps: true)
-        popover.behavior = .transient
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         popover.contentViewController?.view.window?.makeKey()
     }

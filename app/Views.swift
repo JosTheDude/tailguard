@@ -49,13 +49,12 @@ extension Status {
 
 struct Popover: View {
     @ObservedObject var client: Client
-    @AppStorage("setupSkipped") private var setupSkipped = false
-    @State private var showSetup = UserDefaults.standard.bool(forKey: "showSetup") // only for trying it, see CONTRIBUTING.md
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if client.helper == .missing || client.helper == .ready && (showSetup || client.isNew && !setupSkipped) {
-                Setup(client: client) { (setupSkipped, showSetup) = (true, false) }
+            if client.helper == .missing {
+                Text("Tailguard is not set up yet").font(.headline)
+                Button("Set Up Tailguard…") { client.openSetup() }.buttonStyle(.borderedProminent)
             } else {
                 Header(client: client)
                 if client.helperOutdated {

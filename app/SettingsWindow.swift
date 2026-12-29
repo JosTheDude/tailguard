@@ -4,6 +4,15 @@ import SwiftUI
 enum Pane: String, CaseIterable, Identifiable {
     case general = "General", wireguard = "WireGuard", tailscale = "Tailscale", cisco = "Special", helper = "Helper"
     var id: Self { self }
+    var color: Color {
+        switch self {
+        case .general: .gray
+        case .wireguard: .red
+        case .tailscale: .indigo
+        case .cisco: .blue
+        case .helper: .orange
+        }
+    }
     var symbol: String {
         switch self {
         case .general: "gearshape"
@@ -21,7 +30,7 @@ struct SettingsView: View {
     var body: some View {
         NavigationSplitView {
             List(Pane.allCases, selection: Binding(get: { client.pane }, set: { client.pane = $0 ?? client.pane })) {
-                Label($0.rawValue, systemImage: $0.symbol)
+                PaneLabel(pane: $0)
             }
             .navigationSplitViewColumnWidth(180)
             .toolbar(removing: .sidebarToggle)
@@ -36,6 +45,8 @@ struct SettingsView: View {
                 }
             }
             .formStyle(.grouped)
+            .transition(.opacity)
+            .animation(.easeOut(duration: 0.15), value: client.pane)
             .navigationTitle(client.pane.rawValue)
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if let error = client.error {
@@ -50,6 +61,18 @@ struct SettingsView: View {
             }
         }
         .frame(minWidth: 640, minHeight: 420)
+    }
+}
+
+private struct PaneLabel: View {
+    let pane: Pane
+    var body: some View {
+        Label {
+            Text(pane.rawValue)
+        } icon: {
+            Image(systemName: pane.symbol).font(.system(size: 11, weight: .medium)).foregroundStyle(.white)
+                .frame(width: 20, height: 20).background(pane.color.gradient, in: .rect(cornerRadius: 5))
+        }
     }
 }
 
@@ -71,6 +94,17 @@ private struct GeneralPane: View {
     var body: some View {
         let s = client.status
         Form {
+            Section {
+                HStack(spacing: 12) {
+                    Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 48, height: 48).accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Tailguard").font(.title3.weight(.semibold))
+                        Text(client.helper == .ready ? s.title : "The helper is not running").foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Open Setup…") { client.openSetup() }
+                }
+            }
             Section("Privacy") {
                 Toggle(isOn: setting("privacy", s.privacy)) {
                     Text("Privacy mode")
