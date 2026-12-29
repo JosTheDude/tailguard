@@ -22,10 +22,10 @@
 
 VPN apps each expect to own your routes, DNS and firewall, so they break each other. Windscribe's firewall, for example, drops your tailnet; turn it off and nothing stops a leak when the VPN fails. Tailguard replaces the separate apps with one coordinator:
 
-- **Public traffic** and public DNS go through WireGuard: any provider's config, or your own server.
+- **Public traffic** and public DNS go through WireGuard, with any provider's config or your own server, or through a Tailscale exit node.
 - **Your tailnet** keeps working: peer addresses, MagicDNS and approved subnet routes.
 - **Your work or school** network goes through its Cisco VPN, and nothing else does.
-- **Privacy mode** blocks public traffic whenever WireGuard is not up. Your tailnet stays reachable.
+- **Privacy mode** blocks public traffic whenever neither of those is up. Your tailnet stays reachable.
 - **It stays quiet.** Changes are pushed, not polled. No Dock icon, analytics, account or auto-updater.
 
 > [!WARNING]
@@ -69,6 +69,10 @@ Choose **Add Tailnet…** in the panel's **Tailnet** menu to log in to another o
 
 **Settings → Tailscale** lists them all. Add one there from a custom server, such as your own [Headscale](https://headscale.net), or remove one. Removing only deletes this Mac's login: delete the device in that tailnet's admin console too.
 
+### Exit nodes
+
+If a device in your tailnet offers itself as an exit node, pick it in the panel's **Exit node** menu to send your public traffic through it. It replaces WireGuard: choosing one turns off a WireGuard profile that carries public traffic, and turning such a profile on clears the exit node. Privacy mode covers whichever is in use. Your local network stays reachable directly.
+
 ### Cisco VPNs
 
 Works with servers made for Cisco Secure Client (AnyConnect) that sign you in on a web page. You sign in for every session; Tailguard can't reconnect one that has ended.
@@ -111,10 +115,10 @@ Coming from 0.1? Settings now has its own window, which you open with **Settings
 
 | Icon says | Meaning |
 | --- | --- |
-| Connected | WireGuard has a live handshake and Tailscale reports it is running |
+| Connected | WireGuard has a live handshake and Tailscale reports it is running, or an exit node carries your public traffic |
 | Partly connected | Only one of those is up, only Cisco is on, or something needs attention |
 | Connecting… | A tunnel is starting or being retried |
-| Blocked | Privacy mode is stopping public traffic because WireGuard is not carrying it |
+| Blocked | Privacy mode is stopping public traffic because neither WireGuard nor an exit node is carrying it |
 | Off | Nothing is on and your network is untouched |
 
 Tailguard never calls you connected because a process is running. It checks the WireGuard handshake, asks `tailscaled`, and in privacy mode asks the kernel whether the block is in force.
@@ -125,7 +129,7 @@ The Settings window has these, plus your WireGuard profiles, tailnets, Cisco pre
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| Privacy mode | Off | Only WireGuard, your tailnet, the Cisco VPN and (optionally) your local network can send traffic |
+| Privacy mode | Off | Only WireGuard, your tailnet (with its exit node), the Cisco VPN and (optionally) your local network can send traffic |
 | Allow local network in privacy mode | On | Keeps printers, AirDrop and your router reachable. DNS to the router stays blocked |
 | Reconnect automatically | On | Retries WireGuard after failures, sleep and network changes |
 | Open at login | Off | |

@@ -11,7 +11,7 @@ TS_VERSION=$(go list -m -f '{{.Version}}' tailscale.com | tr -d v)
 OMIT="acme advertiseexitnode advertiseroutes appconnectors aws bird capture clientupdate cloud completion conn25 \
 dbus debugeventbus desktop_sessions drive identityfederation iptables kube linuxdnsfight logtail netlog \
 networkmanager oauthkey outboundproxy relayserver resolved sdnotify serve ssh synology systray taildrop tap tpm \
-useexitnode wakeonlan webclient"
+wakeonlan webclient"
 TAGS=ts_include_cli$(for f in $OMIT; do printf ',ts_omit_%s' "$f"; done)
 
 rm -rf build && mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"

@@ -14,4 +14,4 @@ sudo ./scripts/acceptance.sh  # live test: drops this Mac's network for up to tw
 
 Run the live test before changing routes, DNS or firewall rules, and say so in the pull request. Commits follow [Conventional Commits](https://www.conventionalcommits.org).
 
-Out of scope: VPN protocols other than WireGuard and Cisco AnyConnect, exit nodes, analytics, and an auto-updater.
+Out of scope: VPN protocols other than WireGuard and Cisco AnyConnect, offering this Mac as an exit node, analytics, and an auto-updater.

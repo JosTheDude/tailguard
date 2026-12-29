@@ -31,6 +31,13 @@ var version = "dev" // set by scripts/build.sh
 
 func main() {
 	log.SetFlags(log.LstdFlags)
+	if filepath.Base(os.Args[0]) == "route" { // called by tailscaled, through shimDir
+		if err := routeShim(os.Args[1:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	cmd := ""
 	if len(os.Args) > 1 {
 		cmd = os.Args[1]
@@ -109,6 +116,9 @@ func install(uid int) error {
 		if err := copyFile(filepath.Join(filepath.Dir(self), name), filepath.Join(home, name)); err != nil {
 			return err
 		}
+	}
+	if err := errors.Join(os.RemoveAll(shimDir), os.Mkdir(shimDir, 0755), os.Symlink(filepath.Join(home, "tailguardd"), filepath.Join(shimDir, "route"))); err != nil {
+		return err
 	}
 	plist := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

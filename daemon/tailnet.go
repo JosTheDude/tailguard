@@ -7,6 +7,7 @@ import (
 	"io"
 	"log"
 	"net/url"
+	"os"
 	"os/exec"
 	"slices"
 	"strings"
@@ -16,13 +17,18 @@ import (
 	"tailscale.com/client/local"
 	"tailscale.com/ipn"
 	"tailscale.com/ipn/ipnstate"
+	"tailscale.com/net/tsaddr"
+	"tailscale.com/tailcfg"
+	"tailscale.com/types/views"
 )
 
 type Device struct {
+	ID     string `json:"id"`
 	Name   string `json:"name"`
 	Host   string `json:"host"`
 	IP     string `json:"ip"`
 	Online bool   `json:"online"`
+	Exit   bool   `json:"exit"` // can carry public traffic
 }
 
 // Account is one saved Tailscale login. Only one is active at a time.
@@ -42,6 +48,7 @@ type tailnet struct {
 
 func startTailnet(bin, stateDir, socket, tun string, changed func(), exited func()) (*tailnet, error) {
 	cmd := exec.Command(bin, "--statedir="+stateDir, "--socket="+socket, "--tun="+tun, "--port=0", "--no-logs-no-support")
+	cmd.Env = append(os.Environ(), "PATH="+shimDir+":/usr/bin:/bin:/usr/sbin:/sbin")
 	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard // chatty, and full of peer addresses
 	if err := cmd.Start(); err != nil {
 		return nil, err
@@ -64,7 +71,7 @@ func startTailnet(bin, stateDir, socket, tun string, changed func(), exited func
 func (t *tailnet) watch(ctx context.Context, changed func()) {
 	started := false
 	for ctx.Err() == nil {
-		w, err := t.client.WatchIPNBus(ctx, ipn.NotifyInitialState)
+		w, err := t.client.WatchIPNBus(ctx, ipn.NotifyInitialState|ipn.NotifyPeerChanges)
 		if err == nil {
 			if !started {
 				t.client.EditPrefs(ctx, &ipn.MaskedPrefs{Prefs: ipn.Prefs{WantRunning: true}, WantRunningSet: true})
@@ -75,7 +82,8 @@ func (t *tailnet) watch(ctx context.Context, changed func()) {
 				if err != nil {
 					break
 				}
-				if n.State != nil || n.SelfChange != nil || n.BrowseToURL != nil || n.LoginFinished != nil {
+				if n.State != nil || n.SelfChange != nil || n.BrowseToURL != nil || n.LoginFinished != nil || n.Prefs != nil || len(n.PeersRemoved) > 0 ||
+					slices.ContainsFunc(n.PeersChanged, func(p *tailcfg.Node) bool { return tsaddr.ContainsExitRoutes(views.SliceOf(p.AllowedIPs)) }) {
 					changed()
 				}
 			}
@@ -185,7 +193,7 @@ func devices(st *ipnstate.Status) []Device {
 		}
 		host := strings.TrimSuffix(p.DNSName, ".")
 		name, _, _ := strings.Cut(host, ".")
-		out = append(out, Device{Name: cmp.Or(name, p.HostName), Host: host, IP: p.TailscaleIPs[0].String(), Online: p.Online})
+		out = append(out, Device{ID: string(p.ID), Exit: p.ExitNodeOption, Name: cmp.Or(name, p.HostName), Host: host, IP: p.TailscaleIPs[0].String(), Online: p.Online})
 	}
 	slices.SortFunc(out, func(a, b Device) int {
 		if a.Online != b.Online {

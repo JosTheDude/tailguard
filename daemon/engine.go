@@ -50,6 +50,8 @@ type Status struct {
 	Accounts       []Account `json:"accounts"`
 	Account        string    `json:"account"` // the active one's ID
 	Devices        []Device  `json:"devices"`
+	ExitNode       string    `json:"exitNode"` // the chosen one's ID, working or not
+	ExitUp         bool      `json:"exitUp"`   // it carries public traffic
 	Privacy        bool      `json:"privacy"`
 	PrivacyActive  bool      `json:"privacyActive"`
 	PrivacyError   string    `json:"privacyError"`
@@ -72,6 +74,8 @@ type Engine struct {
 	ts       *tailnet
 	cisco    *cisco // not in Config: session tokens stay in memory
 	kept     *cisco // turned off, but its session is still signed in
+	exit     string // the chosen exit node's ID
+	exitVia  path   // the scoped default route it needs
 	loaded   string // the pf rules in force
 	pfErr    error
 	wgErr    error
@@ -159,6 +163,7 @@ func (e *Engine) apply() {
 	if privacy {
 		e.guard()
 	}
+	e.routeExit() // first, because WireGuard may need its routes
 	if c.WireGuard && !c.Paused {
 		if e.tun == nil {
 			e.connect()
@@ -175,6 +180,7 @@ func (e *Engine) apply() {
 		e.ts.stop()
 		e.ts = nil
 	}
+	e.routeExit()
 	e.routeCisco()
 	if !privacy {
 		pfDisable()
@@ -288,6 +294,7 @@ func (e *Engine) tick() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	defer e.routeCisco()
+	defer e.routeExit()
 	if !e.cfg.WireGuard || e.cfg.Paused {
 		return
 	}
@@ -320,6 +327,7 @@ func (e *Engine) networkChanged(woke bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	defer e.routeCisco()
+	defer e.routeExit()
 	if !e.cfg.WireGuard || e.cfg.Paused {
 		return
 	}
@@ -359,6 +367,7 @@ func (e *Engine) refresh() {
 	if e.cfg.Privacy && !e.cfg.Paused {
 		e.guard()
 	}
+	e.routeExit()
 	e.report()
 }
 
@@ -372,6 +381,7 @@ func (e *Engine) withTailnet(f func(*tailnet, context.Context) error) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	defer e.report()
+	defer e.routeExit()
 	return f(e.ts, ctx)
 }
 
@@ -383,7 +393,9 @@ func (e *Engine) shutdown() {
 	e.disconnect()
 	if e.ts != nil {
 		e.ts.stop()
+		e.ts = nil
 	}
+	e.routeExit()
 	if !e.cfg.Privacy || e.cfg.Paused {
 		pfDisable()
 	}
@@ -414,6 +426,9 @@ func (e *Engine) status() Status {
 		s.TailscaleState = "Starting"
 		if st, err := e.ts.status(); err == nil {
 			s.TailscaleState, s.LoginURL, s.Devices = st.BackendState, st.AuthURL, devices(st)
+			s.ExitNode = e.exit
+			s.ExitUp = e.exit != "" && st.BackendState == "Running" && exitRouted() &&
+				slices.ContainsFunc(s.Devices, func(d Device) bool { return d.ID == e.exit && d.Online })
 			if len(st.TailscaleIPs) > 0 {
 				s.SelfIP = st.TailscaleIPs[0].String()
 			}
@@ -433,11 +448,13 @@ func (e *Engine) status() Status {
 func overall(s Status, retrying bool) string {
 	tsUp := s.TailscaleState == "Running"
 	switch {
-	case s.Privacy && !(s.FullTunnel && (s.WireGuardUp || s.WireGuard && retrying)):
+	case s.Privacy && !s.ExitUp && !(s.FullTunnel && (s.WireGuardUp || s.WireGuard && retrying)):
 		return "blocked"
 	case s.WireGuard && !s.WireGuardUp && retrying:
 		return "reconnecting"
-	case s.WireGuardUp && tsUp && (!s.Privacy || s.PrivacyActive):
+	case s.ExitNode != "" && !s.ExitUp:
+		return "partial"
+	case (s.WireGuardUp || s.ExitUp) && tsUp && (!s.Privacy || s.PrivacyActive):
 		return "connected"
 	case s.WireGuardUp || tsUp:
 		return "partial"
@@ -453,7 +470,7 @@ func (e *Engine) diagnostics() string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	s := e.status()
-	s.Devices, s.Tailnet, s.LoginURL, s.Accounts, s.Active, s.Profiles = nil, "", "", nil, "", nil
+	s.Devices, s.Tailnet, s.LoginURL, s.Accounts, s.ExitNode, s.Active, s.Profiles = nil, "", "", nil, "", "", nil
 	js, _ := json.MarshalIndent(s, "", "  ")
 	var b strings.Builder
 	fmt.Fprintf(&b, "Tailguard %s\n%s\n", version, js)

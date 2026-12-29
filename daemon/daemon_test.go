@@ -133,6 +133,10 @@ func TestOverall(t *testing.T) {
 		{"partial", true, Status{Tailscale: true, TailscaleState: "NeedsLogin"}},
 		{"partial", true, Status{Cisco: true, CiscoUp: true}},
 		{"connected", true, Status{WireGuardUp: true, TailscaleState: "Running"}},
+		{"connected", true, Status{Tailscale: true, TailscaleState: "Running", ExitNode: "n", ExitUp: true}},
+		{"connected", true, Status{Tailscale: true, TailscaleState: "Running", ExitNode: "n", ExitUp: true, Privacy: true, PrivacyActive: true}},
+		{"blocked", true, Status{Tailscale: true, TailscaleState: "Running", ExitNode: "n", Privacy: true, PrivacyActive: true}}, // the exit node is offline
+		{"partial", true, Status{WireGuard: true, WireGuardUp: true, Tailscale: true, TailscaleState: "Running", ExitNode: "n"}},
 		{"partial", true, Status{WireGuardUp: true, TailscaleState: "Running", Privacy: true, FullTunnel: true}}, // pf check failed
 		{"connected", true, Status{WireGuardUp: true, TailscaleState: "Running", Privacy: true, PrivacyActive: true, FullTunnel: true}},
 	} {

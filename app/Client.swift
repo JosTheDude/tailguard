@@ -3,8 +3,8 @@ import Network
 import OSLog
 
 struct Device: Codable, Hashable {
-    var name = "", host = "", ip = ""
-    var online = false
+    var id = "", name = "", host = "", ip = ""
+    var online = false, exit = false
 }
 
 struct Account: Codable, Hashable {
@@ -18,11 +18,16 @@ struct Status: Codable, Equatable {
     var wireguard = false, wireguardUp = false, wireguardError = "", fullTunnel = false
     var tailscale = false, tailscaleState = "", tailscaleError = "", tailnet = "", selfIP = "", loginURL = ""
     var devices: [Device] = []
+    var exitNode = "", exitUp = false
     var accounts: [Account] = [], account = ""
     var privacy = false, privacyActive = false, privacyError = ""
     var lan = false, reconnect = false
     var cisco = false, ciscoUp = false, ciscoIP = "", ciscoError = "", ciscoKept = false, keepCisco = false
     var profiles: [String] = [], active = ""
+
+    var exitName: String { devices.first { $0.id == exitNode }?.name ?? "Unavailable" }
+    /// What carries public traffic, or nil when that is the normal connection.
+    var carrier: String? { exitUp ? exitNode : wireguardUp && fullTunnel ? active : nil }
 }
 
 private struct Request: Encodable {
@@ -133,10 +138,10 @@ private struct OldReply: Decodable {
 
     private func handle(_ reply: Reply) {
         if let s = reply.status {
-            let wasUp = status.wireguardUp, wasActive = status.active, wasCisco = status.cisco
+            let wasCarrier = status.carrier, wasCisco = status.cisco
             status = s
             helper = .ready
-            if s.wireguardUp != wasUp || s.active != wasActive { checkIP() }
+            if s.carrier != wasCarrier { checkIP() }
             if s.ciscoUp { resuming = false }
             if resuming, wasCisco, !s.cisco { signInCisco() } // the server had ended the session
         }
@@ -285,7 +290,7 @@ private struct OldReply: Decodable {
     func checkIP() {
         lookup?.cancel()
         publicIP = nil
-        guard status.wireguardUp, status.fullTunnel else { return }
+        guard status.carrier != nil else { return }
         lookup = Task {
             let config = URLSessionConfiguration.ephemeral // no reused connection from before the tunnel came up
             config.timeoutIntervalForRequest = 8

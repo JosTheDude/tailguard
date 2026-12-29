@@ -130,6 +130,8 @@ func (e *Engine) do(r Request) error {
 		return e.withTailnet(func(t *tailnet, ctx context.Context) error { return t.useAccount(ctx, r.Name) })
 	case "account-delete":
 		return e.withTailnet(func(t *tailnet, ctx context.Context) error { return t.deleteAccount(ctx, r.Name) })
+	case "exit": // name is a device's ID, or empty for none
+		return e.withTailnet(func(t *tailnet, ctx context.Context) error { return e.useExit(t, ctx, r.Name) })
 	case "cisco": // name is the server and config the session token from the sign-in window, or empty to disconnect
 		if r.Config != "" {
 			return e.startCisco(r.Name, r.Config)

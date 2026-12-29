@@ -22,6 +22,9 @@ extension Status {
     var detail: String {
         if !privacyError.isEmpty { return "Privacy mode is not working: \(privacyError)." }
         switch state {
+        case "connected" where exitUp: return privacyActive ? "Public traffic can only leave through \(exitName)." : "Public traffic leaves through \(exitName). Privacy mode is off."
+        case "blocked" where !exitNode.isEmpty: return "Privacy mode is blocking public traffic because the exit node is not working."
+        case "partial" where !exitNode.isEmpty: return "The exit node is not working, so public traffic may fail or use your normal connection."
         case "connected" where !fullTunnel: return "Both tunnels are up. This profile only carries its own networks, so public traffic uses your normal connection."
         case "connected": return privacyActive ? "Public traffic can only leave through WireGuard." : "Both tunnels are up. Privacy mode is off."
         case "blocked" where wireguardUp && !fullTunnel: return "Privacy mode is blocking public traffic because this profile does not carry it."
@@ -212,6 +215,23 @@ struct TailscaleSection: View {
             switch s.tailscaleState {
             case "Running":
                 Fact(label: "This Mac", value: s.selfIP)
+                if !s.exitNode.isEmpty || s.devices.contains(where: \.exit) {
+                    HStack {
+                        Text("Exit node").foregroundStyle(.secondary)
+                        Spacer()
+                        Menu(s.exitNode.isEmpty ? "None" : short(s.exitName)) {
+                            Button("None") { client.send("exit") }
+                            Section("Carries public traffic instead of WireGuard") {
+                                ForEach(s.devices.filter(\.exit), id: \.self) { d in
+                                    Button(d.online ? d.name : "\(d.name) (offline)") { client.send("exit", name: d.id) }.disabled(!d.online)
+                                }
+                            }
+                        }
+                        .fixedSize()
+                    }
+                    .font(.callout)
+                }
+                if s.exitUp { Fact(label: "Public IP", value: client.publicIP ?? "Checking…") }
                 if !s.devices.isEmpty {
                     Button { showDevices.toggle() } label: {
                         HStack(spacing: 6) {

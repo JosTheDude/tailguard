@@ -18,7 +18,7 @@ import SwiftUI
         up.privacy = true; up.privacyActive = true; up.lan = true; up.reconnect = true
         up.cisco = true; up.ciscoUp = true; up.ciscoIP = "172.19.1.2"
         up.profiles = ["New York", "Toronto"]; up.active = "New York"
-        up.devices = [Device(name: "homelab", host: "homelab.example.ts.net", ip: "100.64.1.2", online: true),
+        up.devices = [Device(id: "h", name: "homelab", host: "homelab.example.ts.net", ip: "100.64.1.2", online: true, exit: true),
                       Device(name: "nas", host: "nas.example.ts.net", ip: "100.64.1.3", online: true),
                       Device(name: "old-laptop", host: "old-laptop.example.ts.net", ip: "100.64.1.4")]
         var blocked = up
@@ -30,13 +30,15 @@ import SwiftUI
         adding.account = ""; adding.tailscaleState = "NeedsLogin"; adding.state = "partial"
         var second = up
         second.account = "2"
+        var exit = up
+        exit.wireguard = false; exit.wireguardUp = false; exit.exitNode = "h"; exit.exitUp = true
         let out = CommandLine.arguments[1]
         let editor = NSHostingView(rootView: PresetEditor(preset: CiscoPreset(name: "Example University", host: "vpn.example.edu", group: "Students", login: "login.example.edu"), isNew: false) { _ in }.background(Color(nsColor: .windowBackgroundColor)))
         editor.frame.size = editor.fittingSize
         save(editor, "\(out)/preset-editor.png")
         for (name, status, dark) in [("connected", up, false), ("connected-dark", up, true),
                                                ("blocked", blocked, true), ("first-run", fresh, false), ("devices", up, false),
-                                               ("adding-tailnet", adding, false), ("second-tailnet", second, false), ("update", up, false)] {
+                                               ("adding-tailnet", adding, false), ("second-tailnet", second, false), ("exit-node", exit, false), ("update", up, false)] {
             UserDefaults.standard.set(name == "devices", forKey: "showDevices")
             let client = Client()
             client.status = status

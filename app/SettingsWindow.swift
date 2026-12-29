@@ -74,7 +74,7 @@ private struct GeneralPane: View {
             Section("Privacy") {
                 Toggle(isOn: setting("privacy", s.privacy)) {
                     Text("Privacy mode")
-                    Text("Blocks public traffic whenever WireGuard is not carrying it, even if you turned WireGuard off.")
+                    Text("Blocks public traffic whenever neither WireGuard nor an exit node is carrying it, even if you turned them off.")
                 }
                 .accessibilityLabel("Privacy mode")
                 Toggle(isOn: setting("lan", s.lan)) {
