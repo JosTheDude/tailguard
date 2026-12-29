@@ -208,7 +208,7 @@ private struct TailscalePane: View {
                         Text("Use several tailnets at once")
                         BetaPill()
                     }
-                    Text("Turning it off keeps only the main tailnet connected.")
+                    Text("Allows you to connect to multiple tailnets at once by splitting your local block. This feature is experimental.")
                 }
                 .accessibilityLabel("Use several tailnets at once, beta")
             } header: {
