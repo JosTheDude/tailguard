@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0-beta.2 - 2026-12-29
 
 - Cisco is now part of **Special**, in the menu bar panel and in Settings. Your server, presets and saved logins carry over.
 - Beta: GlobalProtect and Fortinet SSL VPNs, with a password, one-time codes or web sign-in. Only tested against stand-in servers so far.
