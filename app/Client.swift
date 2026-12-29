@@ -29,7 +29,7 @@ struct Status: Codable, Equatable {
     var version = "", state = "off"
     var wireguard = false, wireguardUp = false, wireguardError = "", fullTunnel = false
     var tailscale = false, tailscaleState = "", tailscaleError = "", tailnet = "", selfIP = "", loginURL = ""
-    var devices: [Device] = []
+    var devices: [Device] = [], severalTailnets = false
     var exitNode = "", exitUp = false
     var accounts: [Account] = [], account = ""
     var privacy = false, privacyActive = false, privacyError = ""

@@ -177,6 +177,9 @@ func (e *Engine) do(r Request) error {
 				if !r.Value && e.cisco == nil {
 					e.stopCisco(false)
 				}
+			case "severalTailnets":
+				c.SeveralTailnets = r.Value
+				c.fixTailnets()
 			default:
 				return errors.New("unknown setting")
 			}

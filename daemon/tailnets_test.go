@@ -14,7 +14,7 @@ import (
 )
 
 func TestTailnetConfig(t *testing.T) {
-	c := &Config{}
+	c := &Config{SeveralTailnets: true}
 	if json.Unmarshal([]byte(`{"Tailscale":true}`), c); c.Main != "" {
 		t.Fatal(c.Main)
 	}
@@ -56,6 +56,34 @@ func TestTailnetConfig(t *testing.T) {
 	if a, b := extraTun("tailscale"), extraTun("tailscale-2"); a != "utun8474" || b != "utun8475" {
 		t.Error(a, b)
 	}
+}
+
+func TestOneTailnetAtATime(t *testing.T) {
+	c := &Config{Tailnets: []SavedTailnet{{ID: "tailscale", Login: "a"}}}
+	c.fixTailnets()
+	check := func(what, main string) {
+		t.Helper()
+		if c.Main != main || !c.tailnet(main).On || len(c.extras()) != 0 {
+			t.Errorf("%s: %+v", what, c)
+		}
+	}
+	check("start", "tailscale")
+	c.freeTailnet()
+	check("add", "tailscale-2")
+	c.turnTailnet("tailscale", true)
+	check("back out of the login", "tailscale")
+	if id, _ := c.freeTailnet(); id != "tailscale-2" || len(c.Tailnets) != 2 {
+		t.Errorf("did not reuse the unfinished login: %s", id)
+	}
+	c.tailnet("tailscale-2").Login = "b"
+	c.SeveralTailnets = true
+	c.turnTailnet("tailscale", true)
+	if c.Main != "tailscale-2" || len(c.extras()) != 1 {
+		t.Errorf("several: %+v", c)
+	}
+	c.SeveralTailnets = false
+	c.fixTailnets()
+	check("setting off again", "tailscale-2")
 }
 
 func TestSkipRoute(t *testing.T) {

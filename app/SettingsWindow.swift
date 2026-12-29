@@ -190,10 +190,10 @@ private struct TailscalePane: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(a.title).lineLimit(1).truncationMode(.middle)
-                            Text(a.id == s.account ? "Main tailnet · \(a.detail)" : a.detail).font(.callout).foregroundStyle(.secondary)
+                            Text(s.severalTailnets && a.id == s.account ? "Main tailnet · \(a.detail)" : a.detail).font(.callout).foregroundStyle(.secondary)
                         }
                         Spacer()
-                        if a.id != s.account && !a.login.isEmpty {
+                        if s.severalTailnets && a.id != s.account && !a.login.isEmpty {
                             Button("Make Main") { client.send("account-main", name: a.id) }.controlSize(.small)
                         }
                         Toggle(a.title, isOn: Binding(get: { a.on }, set: { client.turnAccount(a.id, on: $0) }))
@@ -214,7 +214,18 @@ private struct TailscalePane: View {
                     .fixedSize().controlSize(.small).disabled(s.tailscaleState.isEmpty)
                 }
             } footer: {
-                if !s.accounts.isEmpty { Text("Every tailnet that is on works at the same time. Only the main one can use exit nodes, and it wins if two devices have the same address.").foregroundStyle(.secondary) }
+                if !s.accounts.isEmpty {
+                    Text(s.severalTailnets ? "Every tailnet that is on works at the same time. Only the main one can use exit nodes, and it wins if two devices have the same address."
+                        : "One tailnet is on at a time. Turning on another switches to it.").foregroundStyle(.secondary)
+                }
+            }
+            .disabled(client.helper != .ready)
+            Section("Beta") {
+                Toggle(isOn: Binding(get: { s.severalTailnets }, set: { client.set("severalTailnets", $0) })) {
+                    Text("Use several tailnets at once")
+                    Text("New and not fully tested. Turning it off keeps only the main tailnet connected.")
+                }
+                .accessibilityLabel("Use several tailnets at once, beta")
             }
             .disabled(client.helper != .ready)
         }

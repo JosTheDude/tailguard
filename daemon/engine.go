@@ -22,52 +22,54 @@ import (
 
 // Config is what the user asked for. It is saved root-only because profiles contain keys.
 type Config struct {
-	WireGuard bool `json:"Windscribe"` // its name up to 0.1, kept so saved settings still load
-	Tailscale bool
-	Privacy   bool
-	LAN       bool
-	Reconnect bool
-	KeepCisco bool // turning Cisco off leaves its session signed in
-	Paused    bool // the app was quit: leave the network alone until it is opened again
-	Active    string
-	Profiles  map[string]*Profile
-	Tailnets  []SavedTailnet
-	Main      string            // the tailnet that has exit nodes and tailscaled's own routes and DNS
-	Endpoints map[string]string // last known server addresses, for when lookups fail
+	WireGuard       bool `json:"Windscribe"` // its name up to 0.1, kept so saved settings still load
+	Tailscale       bool
+	Privacy         bool
+	LAN             bool
+	Reconnect       bool
+	KeepCisco       bool // turning Cisco off leaves its session signed in
+	Paused          bool // the app was quit: leave the network alone until it is opened again
+	Active          string
+	Profiles        map[string]*Profile
+	Tailnets        []SavedTailnet
+	SeveralTailnets bool              // beta: more than one may be on
+	Main            string            // the tailnet that has exit nodes and tailscaled's own routes and DNS
+	Endpoints       map[string]string // last known server addresses, for when lookups fail
 }
 
 // Status is everything the app may see. It never contains keys.
 type Status struct {
-	Version        string    `json:"version"`
-	State          string    `json:"state"` // off, connected, partial, reconnecting, blocked
-	WireGuard      bool      `json:"wireguard"`
-	WireGuardUp    bool      `json:"wireguardUp"`
-	WireGuardError string    `json:"wireguardError"`
-	FullTunnel     bool      `json:"fullTunnel"` // the active profile carries public traffic
-	Tailscale      bool      `json:"tailscale"`
-	TailscaleState string    `json:"tailscaleState"`
-	TailscaleError string    `json:"tailscaleError"`
-	Tailnet        string    `json:"tailnet"`
-	SelfIP         string    `json:"selfIP"`
-	LoginURL       string    `json:"loginURL"`
-	Accounts       []Account `json:"accounts"`
-	Account        string    `json:"account"` // the main one's ID, which the fields around this describe
-	Devices        []Device  `json:"devices"`
-	ExitNode       string    `json:"exitNode"` // the chosen one's ID, working or not
-	ExitUp         bool      `json:"exitUp"`   // it carries public traffic
-	Privacy        bool      `json:"privacy"`
-	PrivacyActive  bool      `json:"privacyActive"`
-	PrivacyError   string    `json:"privacyError"`
-	LAN            bool      `json:"lan"`
-	Reconnect      bool      `json:"reconnect"`
-	Cisco          bool      `json:"cisco"`
-	CiscoUp        bool      `json:"ciscoUp"`
-	CiscoIP        string    `json:"ciscoIP"`
-	CiscoError     string    `json:"ciscoError"`
-	CiscoKept      bool      `json:"ciscoKept"` // off, but still signed in
-	KeepCisco      bool      `json:"keepCisco"`
-	Profiles       []string  `json:"profiles"`
-	Active         string    `json:"active"`
+	Version         string    `json:"version"`
+	State           string    `json:"state"` // off, connected, partial, reconnecting, blocked
+	WireGuard       bool      `json:"wireguard"`
+	WireGuardUp     bool      `json:"wireguardUp"`
+	WireGuardError  string    `json:"wireguardError"`
+	FullTunnel      bool      `json:"fullTunnel"` // the active profile carries public traffic
+	Tailscale       bool      `json:"tailscale"`
+	TailscaleState  string    `json:"tailscaleState"`
+	TailscaleError  string    `json:"tailscaleError"`
+	Tailnet         string    `json:"tailnet"`
+	SelfIP          string    `json:"selfIP"`
+	LoginURL        string    `json:"loginURL"`
+	Accounts        []Account `json:"accounts"`
+	Account         string    `json:"account"` // the main one's ID, which the fields around this describe
+	SeveralTailnets bool      `json:"severalTailnets"`
+	Devices         []Device  `json:"devices"`
+	ExitNode        string    `json:"exitNode"` // the chosen one's ID, working or not
+	ExitUp          bool      `json:"exitUp"`   // it carries public traffic
+	Privacy         bool      `json:"privacy"`
+	PrivacyActive   bool      `json:"privacyActive"`
+	PrivacyError    string    `json:"privacyError"`
+	LAN             bool      `json:"lan"`
+	Reconnect       bool      `json:"reconnect"`
+	Cisco           bool      `json:"cisco"`
+	CiscoUp         bool      `json:"ciscoUp"`
+	CiscoIP         string    `json:"ciscoIP"`
+	CiscoError      string    `json:"ciscoError"`
+	CiscoKept       bool      `json:"ciscoKept"` // off, but still signed in
+	KeepCisco       bool      `json:"keepCisco"`
+	Profiles        []string  `json:"profiles"`
+	Active          string    `json:"active"`
 }
 
 type Engine struct {
@@ -392,7 +394,7 @@ func (e *Engine) status() Status {
 		Version: version, WireGuard: c.WireGuard, Tailscale: c.Tailscale, Privacy: c.Privacy, LAN: c.LAN,
 		Reconnect: c.Reconnect, Active: c.Active, Profiles: slices.Sorted(maps.Keys(c.Profiles)), Devices: []Device{}, Accounts: []Account{},
 		WireGuardError: text(e.wgErr), TailscaleError: text(e.tsErr), PrivacyError: text(e.pfErr),
-		Cisco: e.cisco != nil, CiscoError: text(e.ciscoErr), CiscoKept: e.kept != nil, KeepCisco: c.KeepCisco,
+		Cisco: e.cisco != nil, CiscoError: text(e.ciscoErr), CiscoKept: e.kept != nil, KeepCisco: c.KeepCisco, SeveralTailnets: c.SeveralTailnets,
 		PrivacyActive: c.Privacy && !c.Paused && e.loaded != "" && e.pfErr == nil,
 	}
 	if s.Profiles == nil {
@@ -459,7 +461,7 @@ func (e *Engine) tailnetStatus(s *Status) {
 				s.Devices = append(s.Devices, more...)
 			}
 		}
-		if saved.Login != "" || saved.ID != e.cfg.Main {
+		if saved.Login != "" || saved.On && saved.ID != e.cfg.Main {
 			s.Accounts = append(s.Accounts, a)
 		}
 	}

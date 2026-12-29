@@ -39,6 +39,8 @@ The app and daemon exchange one JSON object per line over `/var/run/tailguard/ta
 
 ### Several tailnets
 
+This is a beta setting. Without it only the main tailnet is ever on, and switching makes another one the main.
+
 Each tailnet that is on has its own `tailscaled`, folder of keys and `utun`. The main one runs as described above, on `utun8472`. The others are on `utun8474` and up, and differ in three ways, because `tailscaled` does not expect company:
 
 - **Routes.** Every `tailscaled` asks for all of `100.64.0.0/10`, the Tailscale IPv6 range and `100.100.100.100`. The `route` stand-in drops those for the others, and `tailguardd` adds one route per device instead, except for addresses another tailnet already uses. Subnet routes go through, and the stand-in stops one tailnet from deleting another's.

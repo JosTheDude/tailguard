@@ -27,9 +27,9 @@ import SwiftUI
         var fresh = Status()
         fresh.version = Client.bundledVersion; fresh.tailscale = true; fresh.tailscaleState = "NeedsLogin"; fresh.state = "partial"
         var adding = up
-        adding.accounts.append(Account(id: "3", on: true, state: "NeedsLogin")); adding.state = "partial"
+        adding.severalTailnets = true; adding.accounts.append(Account(id: "3", on: true, state: "NeedsLogin")); adding.state = "partial"
         var second = up
-        second.accounts[1].on = true; second.accounts[1].state = "Running"; second.accounts[1].ip = "100.70.1.1"
+        second.severalTailnets = true; second.accounts[1].on = true; second.accounts[1].state = "Running"; second.accounts[1].ip = "100.70.1.1"
         second.devices += [Device(id: "x", name: "build-box", host: "build-box.example.org", ip: "100.70.1.2", online: true, tailnet: "2"),
                            Device(id: "y", name: "printer", host: "printer.example.org", ip: "100.64.1.3", online: true, tailnet: "2", clash: true)]
         for i in 0..<3 { second.devices[i].tailnet = "1" }

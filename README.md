@@ -4,7 +4,7 @@
 
 <h1 align="center">Tailguard</h1>
 
-<p align="center">Juggling VPNs, Tailscale, and more at the same time? Tailguard runs WireGuard, Tailscale and a Cisco VPN side by side without breaking macOS networking, and lets you switch between saved configs and use several tailnets at once.</p>
+<p align="center">Juggling VPNs, Tailscale, and more at the same time? Tailguard runs WireGuard, Tailscale and a Cisco VPN side by side without breaking macOS networking, and lets you switch between saved configs and tailnets, or use several tailnets at once (beta).</p>
 
 <p align="center">
   <a href="#install">Install</a> ·
@@ -61,9 +61,11 @@ Most VPN providers let you download one, for example [Windscribe](https://windsc
 
 ### Several tailnets
 
-Choose **Add Tailnet…** in the panel's **Tailnet** menu to log in to another one. It connects beside the first, and the same menu turns each on and off. Devices in all of them work at the same time, by address and by name.
+Choose **Add Tailnet…** in the panel's **Tailnet** menu to log in to another one, and use the same menu to switch. Each keeps its own login.
 
-One of them is the main tailnet, which you choose in **Settings → Tailscale**. The others have a few limits:
+To stay connected to more than one, turn on **Use several tailnets at once** in **Settings → Tailscale**. It is a beta. The menu then turns each tailnet on and off, and devices in all of them work at the same time, by address and by name.
+
+One of them is the main tailnet, which you choose in the same place. The others have a few limits:
 
 - Only the main tailnet can use an exit node.
 - If two devices have the same address, only the one in the main tailnet is reachable. The panel marks the other. Its admin can move one to another address.

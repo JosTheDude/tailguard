@@ -51,7 +51,7 @@ func (c *Config) tailnet(id string) *SavedTailnet {
 	return nil
 }
 
-// fixTailnets makes sure there is a main tailnet and that it is on.
+// fixTailnets makes sure there is a main tailnet and that it is on, alone unless several are allowed.
 func (c *Config) fixTailnets() {
 	if len(c.Tailnets) == 0 {
 		c.Tailnets = []SavedTailnet{{ID: firstTailnet}} // also where 0.3 and earlier kept their only login
@@ -59,6 +59,9 @@ func (c *Config) fixTailnets() {
 	if m := c.tailnet(c.Main); m == nil || !m.On {
 		i := max(0, slices.IndexFunc(c.Tailnets, func(s SavedTailnet) bool { return s.On }))
 		c.Main, c.Tailnets[i].On = c.Tailnets[i].ID, true
+	}
+	for i := range c.Tailnets {
+		c.Tailnets[i].On = c.Tailnets[i].On && (c.SeveralTailnets || c.Tailnets[i].ID == c.Main)
 	}
 }
 
@@ -72,12 +75,22 @@ func (c *Config) extras() (ids []string) {
 	return ids
 }
 
-// freeTailnet returns a login nobody finished, or a new one.
+// turnOn connects a tailnet beside the main one, or instead of it unless several are allowed.
+func (c *Config) turnOn(id string) {
+	c.tailnet(id).On = true
+	if !c.SeveralTailnets {
+		c.Main = id
+	}
+	c.fixTailnets()
+}
+
+// freeTailnet turns on a login nobody finished, or a new one.
 func (c *Config) freeTailnet() (string, error) {
 	for i := range c.Tailnets {
 		if c.Tailnets[i].Login == "" {
-			c.Tailnets[i].On = true
-			return c.Tailnets[i].ID, nil
+			id := c.Tailnets[i].ID
+			c.turnOn(id)
+			return id, nil
 		}
 	}
 	for n := 1; n <= maxTailnets; n++ {
@@ -86,7 +99,8 @@ func (c *Config) freeTailnet() (string, error) {
 			id += "-" + strconv.Itoa(n)
 		}
 		if c.tailnet(id) == nil {
-			c.Tailnets = append(c.Tailnets, SavedTailnet{ID: id, On: true})
+			c.Tailnets = append(c.Tailnets, SavedTailnet{ID: id})
+			c.turnOn(id)
 			return id, nil
 		}
 	}
@@ -201,7 +215,7 @@ func (e *Engine) stopAllTailnets() {
 	stopTailnets(all)
 }
 
-// addTailnet starts a login beside the tailnets already on.
+// addTailnet starts a new login.
 func (e *Engine) addTailnet(server string) error {
 	control, err := controlURL(server)
 	if err != nil {
@@ -241,7 +255,7 @@ func (e *Engine) on() bool {
 	return e.cfg.Tailscale && !e.cfg.Paused
 }
 
-// turnTailnet connects a saved tailnet beside the others, or disconnects it.
+// turnTailnet connects or disconnects a saved tailnet.
 func (c *Config) turnTailnet(id string, on bool) error {
 	s := c.tailnet(id)
 	switch {
@@ -250,7 +264,11 @@ func (c *Config) turnTailnet(id string, on bool) error {
 	case !on && s.On && !slices.ContainsFunc(c.Tailnets, func(o SavedTailnet) bool { return o.On && o.ID != id }):
 		return errors.New("this is the only tailnet that is on. Turn Tailscale off instead")
 	}
-	s.On = on
+	if on {
+		c.turnOn(id)
+		return nil
+	}
+	s.On = false
 	c.fixTailnets()
 	return nil
 }
@@ -261,6 +279,7 @@ func (c *Config) useTailnet(id string) error {
 		return errors.New("no such tailnet")
 	}
 	s.On, c.Main = true, id
+	c.fixTailnets()
 	return nil
 }
 
