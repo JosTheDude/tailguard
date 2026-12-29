@@ -4,7 +4,7 @@
 
 <h1 align="center">Tailguard</h1>
 
-<p align="center">Juggling VPNs, Tailscale, and more at the same time? Tailguard runs WireGuard, Tailscale and a Cisco VPN side by side without breaking macOS networking, and lets you switch between saved configs and tailnets, or use several tailnets at once (beta).</p>
+<p align="center">Use WireGuard, Tailscale and your work or school VPN at the same time, from one menu bar app.</p>
 
 <p align="center">
   <a href="#install">Install</a> ·
@@ -20,24 +20,52 @@
 
 ---
 
-VPN apps each expect to own your routes, DNS and firewall, so they break each other. Windscribe's firewall, for example, drops your tailnet; turn it off and nothing stops a leak when the VPN fails. Tailguard replaces the separate apps with one coordinator:
+VPN apps usually fight each other: turn one on and another stops working. Tailguard runs them together, so each one handles only its own traffic.
 
-- **Public traffic** and public DNS go through WireGuard, with any provider's config or your own server, or through a Tailscale exit node.
-- **Your tailnet** keeps working: peer addresses, MagicDNS and approved subnet routes.
-- **Your work or school** network goes through its Cisco VPN, and nothing else does.
-- **Privacy mode** blocks public traffic whenever neither of those is up. Your tailnet stays reachable.
+- **Browse privately.** Your internet traffic goes through any WireGuard VPN, or through one of your own Tailscale devices.
+- **Reach your devices.** Everything on your Tailscale network (your tailnet) keeps working, by name and by address.
+- **Get into work or school.** Only traffic for that network goes through its Cisco VPN.
+- **Stay covered.** Turn on privacy mode, and if your VPN drops, your internet traffic is blocked instead of leaking.
 
 ## Install
 
-Needs an Apple silicon Mac with macOS 14 or later, and at least one of: a Tailscale account, a WireGuard config, or a login for a Cisco VPN.
+You need a Mac with Apple silicon and macOS 14 or later.
 
 ```sh
 brew install --cask JosTheDude/tap/tailguard
 ```
 
-Or download the zip from [Releases](https://github.com/JosTheDude/tailguard/releases). The app is not notarized, so the first time you must allow it in System Settings > Privacy & Security. The Homebrew install does this for you.
+Then open Tailguard and:
 
-To build it yourself you need [Go](https://go.dev/dl/) and the command line tools (`xcode-select --install`), but not Xcode. The first build also compiles openconnect and OpenSSL, which takes a few minutes.
+1. Quit your other VPN apps, including Tailscale, and stop them opening at login.
+2. Click the shield in the menu bar and choose **Install Helper…**.
+3. Turn on what you use:
+   - **WireGuard:** choose **Import Profile…** and pick the `.conf` file from your VPN provider.
+   - **Tailscale:** choose **Log In…**.
+   - **Cisco:** pick or type your server, then sign in.
+
+<details>
+<summary><b>Install without Homebrew</b></summary>
+
+1. Download the zip from [Releases](https://github.com/JosTheDude/tailguard/releases/latest), open it, and drag Tailguard to Applications.
+2. Open Tailguard. macOS stops it the first time, because the app is not notarized by Apple.
+3. Go to **System Settings → Privacy & Security**, scroll down and choose **Open Anyway**.
+
+</details>
+
+<details>
+<summary><b>Try the beta</b></summary>
+
+Betas have new features early, and more bugs. Download the zip of the newest one marked **Pre-release** from [Releases](https://github.com/JosTheDude/tailguard/releases) and follow the steps above, replacing the app if you already have it. Then choose **Update Helper…** in the menu bar panel. Your settings and logins are kept.
+
+Tailguard tells you when the finished version is out, but not about newer betas.
+
+</details>
+
+<details>
+<summary><b>Build it yourself</b></summary>
+
+You need [Go](https://go.dev/dl/) and Apple's command line tools (`xcode-select --install`). The first build takes a few minutes.
 
 ```sh
 git clone https://github.com/JosTheDude/tailguard.git
@@ -45,50 +73,54 @@ cd tailguard
 ./scripts/build.sh install
 ```
 
-Then:
+</details>
 
-1. Quit your other VPN apps, including Tailscale, and stop them opening at login. Only one app can own your routes.
-2. Click the shield in the menu bar and choose **Install Helper…**.
-3. Set up the ones you use:
-   - **WireGuard:** choose **Import Profile…** and pick a `.conf` file. Import more to switch between them.
-   - **Tailscale:** turn it on and choose **Log In…**. This Mac joins your tailnet as a new device.
-   - **Cisco:** pick or type your server, then turn it on and sign in.
-4. If you want it, turn on **Privacy mode** in Settings.
+## Using it
 
-### WireGuard configs
+### WireGuard
 
-Most VPN providers let you download one, for example [Windscribe](https://windscribe.com/getconfig/wireguard). A config that covers all addresses (`AllowedIPs = 0.0.0.0/0`) carries your public traffic. One that lists only some networks carries just those, and can't be used with privacy mode. Tailguard needs exactly one `[Peer]`, an IPv4 server and an IPv4 address.
+Most VPN providers let you download a WireGuard config, for example [Windscribe](https://windscribe.com/getconfig/wireguard). Import as many as you like and switch between them.
 
-### Several tailnets
-
-Choose **Add Tailnet…** in the panel's **Tailnet** menu to log in to another one, and use the same menu to switch. Each keeps its own login.
-
-To stay connected to more than one, turn on **Use several tailnets at once** in **Settings → Tailscale**. It is a beta. The menu then turns each tailnet on and off, and devices in all of them work at the same time, by address and by name.
-
-One of them is the main tailnet, which you choose in the same place. The others have a few limits:
-
-- Only the main tailnet can use an exit node.
-- If two devices have the same address, only the one in the main tailnet is reachable. The panel marks the other. Its admin can move one to another address.
-- Custom DNS domains set in the admin console only work for the main tailnet. Device names work for all.
-- If two tailnets share the same subnet, whichever connected first gets it.
-
-**Settings → Tailscale** lists them all. Add one there from a custom server, such as your own [Headscale](https://headscale.net), or remove one. Removing only deletes this Mac's login: delete the device in that tailnet's admin console too.
+Some configs, often ones for a home or office, only cover certain networks. Those work too, but they don't carry the rest of your internet traffic, so privacy mode can't use them. Tailguard needs a config with one server (`[Peer]`) and IPv4 addresses.
 
 ### Exit nodes
 
-If a device in your tailnet offers itself as an exit node, pick it in the panel's **Exit node** menu to send your public traffic through it. It replaces WireGuard: choosing one turns off a WireGuard profile that carries public traffic, and turning such a profile on clears the exit node. Privacy mode covers whichever is in use. Your local network stays reachable directly.
+An exit node is a device in your tailnet that your internet traffic can go through, such as a computer at home. If you have one, pick it in the panel's **Exit node** menu.
+
+It takes the place of a WireGuard VPN, so turning one on turns the other off. Privacy mode covers both, and your local network still works.
+
+*New in 0.4, now in beta.*
+
+### Several tailnets
+
+Choose **Add Tailnet…** in the panel's **Tailnet** menu to log in to another one, then switch from the same menu. Each keeps its own login. To use your own server, such as [Headscale](https://headscale.net), add it in **Settings → Tailscale**.
+
+To stay connected to more than one, turn on **Use several tailnets at once** in **Settings → Tailscale**. This is experimental. You choose one as the main tailnet, and the others have some limits:
+
+- Only the main tailnet can use an exit node.
+- If two devices have the same address, you reach the one in the main tailnet. The panel marks the other.
+- Device names work everywhere, but extra domains set up by an admin only work in the main tailnet.
+- If two tailnets share the same local network, the one that connected first is used.
+
+Removing a tailnet only deletes this Mac's login. Delete the device in that tailnet's admin console too.
+
+*New in 0.4, now in beta.*
 
 ### Cisco VPNs
 
-Works with servers made for Cisco Secure Client (AnyConnect) that sign you in on a web page. You sign in for every session; Tailguard can't reconnect one that has ended.
+Tailguard works with Cisco Secure Client (AnyConnect) servers that sign you in on a web page.
 
-**Staying signed in.** Turning Cisco off normally logs you out. With **Settings → Cisco → Stay signed in when turned off**, turning it back on resumes the same session, with no sign-in or second step, for as long as the server keeps it. **Log Out** in the menu, switching server or group, and quitting all end it.
+- **Skip signing in again.** Turn on **Settings → Cisco → Stay signed in when turned off**, and turning Cisco back on needs no sign-in for as long as the server allows. **Log Out**, switching server or group, and quitting all end it.
+- **Save your servers.** Add them by name in **Settings → Cisco**.
+- **Save your login.** Give a saved server its **login site**, the site your sign-in page is on. Tailguard then offers to keep your name and password in your Keychain and fill them in, leaving only a second step such as Duo. It works on pages that ask for both together.
 
-**Presets.** To put servers in the menu by name, add them in **Settings → Cisco**. Only a name and a server are required.
+> [!NOTE]
+> Only one real server has been tried so far. Tailguard can't connect to servers that check your device with Cisco's software, send all your traffic through the VPN, sign in without a web page, or use custom ports or IPv6. It tells you when that is the reason.
 
-A preset's **login site** is the one your sign-in page is on. With it, Tailguard offers to keep that login in your Keychain and fill it in next time, leaving only a second step such as Duo to you. It works on pages that ask for the name and password together.
+<details>
+<summary><b>Share saved servers with others</b></summary>
 
-Presets are kept in `~/Library/Application Support/Tailguard/presets.json`. The file holds no secrets, so you can share it with others on the same VPN, or edit it by hand:
+They are kept in `~/Library/Application Support/Tailguard/presets.json`. It holds no passwords, so you can share it or edit it by hand. Only `name` and `host` are required.
 
 ```json
 [
@@ -101,74 +133,67 @@ Presets are kept in `~/Library/Application Support/Tailguard/presets.json`. The 
 ]
 ```
 
-> [!NOTE]
-> Only one real server has been tried so far. Not supported: servers that check your device with Cisco's software, groups that send all your traffic through the server, sign-in without a web page, custom ports and IPv6. Tailguard says so instead of connecting.
+</details>
+
+### Privacy mode
+
+Turn it on in **Settings**. Whenever neither WireGuard nor an exit node is working, your internet traffic is blocked. Your tailnet, Cisco VPN and, unless you turn it off, your local network stay reachable.
+
+Hotel and café sign-in pages can't load in privacy mode. Turn it off, sign in, and turn it back on.
+
+## What the icon means
+
+| Icon says | Meaning |
+| --- | --- |
+| Connected | WireGuard and Tailscale are both working, or an exit node is carrying your internet traffic |
+| Partly connected | Only some of it is on, or something needs attention |
+| Connecting… | Starting, or trying again |
+| Blocked | Privacy mode is blocking internet traffic because your VPN is down |
+| Off | Nothing is on, and your network is untouched |
+
+Tailguard checks that each connection really works before it says so.
+
+## Settings
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| Privacy mode | Off | Blocks internet traffic when your VPN is down |
+| Allow local network in privacy mode | On | Keeps printers, AirDrop and your router reachable |
+| Reconnect automatically | On | Brings WireGuard back after sleep, network changes and failures |
+| Open at login | Off | Starts Tailguard with your Mac |
+| Check for updates automatically | On | Asks GitHub for the newest version, at most once a day |
+| Use several tailnets at once (beta) | Off | Stays connected to more than one tailnet |
+| Stay signed in when turned off | Off | Turns Cisco back on without a new sign-in |
+
+**Quit** turns everything off and puts your network back. If the app crashes, your connections and the block stay up.
 
 ## Updating
 
-When a new version is out, the menu bar panel says so. Tailguard never downloads or installs it for you.
+Tailguard tells you when a new version is out. It never installs one by itself.
 
 ```sh
 brew upgrade --cask JosTheDude/tap/tailguard
 ```
 
-If you downloaded the zip, replace the app with the new one. Then quit and reopen Tailguard, and choose **Update Helper…** when it offers to. Your profiles, settings and tailnets are kept. The tunnels drop for a moment while the helper restarts.
-
-Coming from 0.1? Settings now has its own window, which you open with **Settings…** in the menu bar panel. [CHANGELOG.md](CHANGELOG.md) lists what else is new.
-
-## Status
-
-| Icon says | Meaning |
-| --- | --- |
-| Connected | WireGuard has a live handshake and Tailscale reports it is running, or an exit node carries your public traffic |
-| Partly connected | Only one of those is up, only Cisco is on, or something needs attention |
-| Connecting… | A tunnel is starting or being retried |
-| Blocked | Privacy mode is stopping public traffic because neither WireGuard nor an exit node is carrying it |
-| Off | Nothing is on and your network is untouched |
-
-Tailguard never calls you connected because a process is running. It checks the WireGuard handshake, asks `tailscaled`, and in privacy mode asks the kernel whether the block is in force.
-
-## Settings
-
-The Settings window has these, plus your WireGuard profiles, tailnets, Cisco presets and the helper.
-
-| Setting | Default | What it does |
-| --- | --- | --- |
-| Privacy mode | Off | Only WireGuard, your tailnet (with its exit node), the Cisco VPN and (optionally) your local network can send traffic |
-| Allow local network in privacy mode | On | Keeps printers, AirDrop and your router reachable. DNS to the router stays blocked |
-| Reconnect automatically | On | Retries WireGuard after failures, sleep and network changes |
-| Open at login | Off | |
-| Check for updates automatically | On | Asks GitHub for the newest version, at most once a day, when you open Tailguard |
-| Stay signed in when turned off | Off | Keeps a Cisco session, so turning it back on needs no sign-in |
-
-**Quit** turns everything off and restores your network. If the app crashes, the tunnels and the block stay up.
-
-**Captive portals:** hotel and café sign-in pages can't load in privacy mode. Turn it off, sign in, and turn it back on.
+Without Homebrew, download the new zip and replace the app. Either way, quit and reopen Tailguard, then choose **Update Helper…** when it offers. Your settings and logins are kept, and your connections drop for a moment. [CHANGELOG.md](CHANGELOG.md) lists what's new.
 
 ## How it works
 
-```mermaid
-flowchart LR
-    app[Tailguard.app] <-->|Unix socket, your user only| d[tailguardd, root]
-    d --> wg[WireGuard]
-    d --> ts[tailscaled]
-    d --> oc[openconnect]
-    d --> own[Routes, DNS, one pf anchor]
-```
+The app you see is only the controls. A small helper runs in the background, starts each connection, and tells macOS which traffic goes where: your devices' addresses to Tailscale, work or school addresses to Cisco, and the rest to WireGuard or your exit node.
 
-- `tailguardd` embeds [wireguard-go](https://git.zx2c4.com/wireguard-go/about/) and runs a bundled, unmodified [`tailscaled`](https://github.com/tailscale/tailscale). Login, keys and ACLs are Tailscale's own.
-- The Cisco tunnel is a bundled, unmodified [openconnect](https://www.infradead.org/openconnect/), which only moves packets.
-- WireGuard gets two half-internet routes. Tailnet and Cisco routes are more specific, so they win.
-- All three run under a private group ID. In privacy mode, pf lets only that group past the tunnel, so the tunnels can connect while everything else is blocked.
-- Nothing is written to your saved network settings or `/etc/pf.conf`.
+Tailscale and Cisco connections use the open source [Tailscale](https://github.com/tailscale/tailscale) and [openconnect](https://www.infradead.org/openconnect/) programs, unmodified, and WireGuard uses its official [Go version](https://git.zx2c4.com/wireguard-go/about/). Your saved network settings are never changed.
 
-[docs/architecture.md](docs/architecture.md) covers the design and why running the two official clients together was ruled out.
+[docs/architecture.md](docs/architecture.md) has the technical details.
 
 ## Uninstall
 
-Choose **Settings → Helper → Uninstall…**, then delete the app. That removes the helper, saved profiles and this Mac's keys for every tailnet. If you saved a Cisco login, forget it with the key button in **Settings → Cisco** first. Your presets stay in `~/Library/Application Support/Tailguard`. Delete the device in each tailnet's admin console too ([Tailscale's](https://login.tailscale.com/admin/machines)).
+1. If you saved a Cisco login, forget it with the key button in **Settings → Cisco**.
+2. Choose **Settings → Helper → Uninstall…**. This removes the helper, your WireGuard profiles and this Mac's tailnet logins.
+3. Delete the app, and delete this Mac in each tailnet's admin console ([Tailscale's](https://login.tailscale.com/admin/machines)).
 
-If you're stuck without a network, this does the same from Terminal:
+Your saved Cisco servers stay in `~/Library/Application Support/Tailguard`.
+
+If you're stuck without a network, run this in Terminal to do step 2:
 
 ```sh
 sudo "/Library/Application Support/Tailguard/tailguardd" uninstall
