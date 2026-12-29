@@ -64,6 +64,9 @@ These checks ran before anyone had logged in to Tailscale, on a network without 
 | Check | Result |
 | --- | --- |
 | On a local Headscale, without a real tunnel: an offered exit node is listed, chosen, cleared when WireGuard takes over, and refused when offline | Pass |
+| With a real tunnel, on a network without IPv6: the public IPv4 address becomes the exit node's, IPv6 goes through it, and short names resolve | Pass |
+| By hand: sites load in privacy mode, WireGuard clears the exit node, it survives sleep and a Wi-Fi change, and quitting restores the internet | Pass |
+| By hand: Cisco signs in through an exit node, and stays up when it is cleared and chosen again | Pass |
 
 ## CPU and memory, with `sudo scripts/idle.sh profile.conf`
 
@@ -86,9 +89,6 @@ One 30-second run with Windscribe up, `tailscaled` waiting for a login and the a
 - [ ] Approved subnet routes
 - [ ] Switching between two real tailnets, including routes and MagicDNS
 - [ ] Headscale with a real tunnel, and in privacy mode while WireGuard is down
-- [ ] Exit nodes with a real tunnel: public IP, DNS and IPv6, with privacy mode off and on
-- [ ] Exit node to WireGuard and back, a Wi-Fi change, sleep, and quitting: the Mac's own default route must survive each
-- [ ] Cisco with an exit node: sign in, then choose and clear the exit node while connected
 - [ ] The exit node going offline: traffic must stop in privacy mode
 - [ ] Sleep longer than a few minutes
 - [ ] Captive portals
