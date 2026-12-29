@@ -4,7 +4,7 @@
 
 <h1 align="center">Tailguard</h1>
 
-<p align="center">Tailscale, any WireGuard VPN and a Cisco work or school VPN, on at the same time, in one small macOS menu bar app.</p>
+<p align="center">Juggling VPNs, Tailscale, and more at the same time? Tailguard allows you to run multiple Wireguard, Tailscale, and Cisco configs without breaking MacOS networking!</p>
 
 <p align="center">
   <a href="#install">Install</a> ·
