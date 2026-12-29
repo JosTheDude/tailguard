@@ -26,10 +26,6 @@ VPN apps each expect to own your routes, DNS and firewall, so they break each ot
 - **Your tailnet** keeps working: peer addresses, MagicDNS and approved subnet routes.
 - **Your work or school** network goes through its Cisco VPN, and nothing else does.
 - **Privacy mode** blocks public traffic whenever neither of those is up. Your tailnet stays reachable.
-- **It stays quiet.** Changes are pushed, not polled. No Dock icon, analytics, account or auto-updater.
-
-> [!WARNING]
-> Tailguard is new. [What has been tested](docs/testing.md) lists what is proven on a real Mac and what is not. Don't rely on it yet where a leak would put you at risk.
 
 ## Install
 
