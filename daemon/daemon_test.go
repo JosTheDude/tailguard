@@ -145,8 +145,26 @@ func TestOverall(t *testing.T) {
 func TestRedact(t *testing.T) {
 	in := "8.8.4.4 100.90.1.2 100.64.0.0/10 192.168.1.1 100.100.100.100 host.tail1234.ts.net 2606:4700::1111 fd7a:115c:a1e0::1 fe80::1 a1:b2:c3:d4:e5:f6 128.0.0.0/1 127.0.0.1"
 	want := "<public-ip> <tailnet-ip> 100.64.0.0/10 192.168.1.1 100.100.100.100 <tailnet>.ts.net <ipv6> <ipv6> fe80::1 <mac> 128.0.0.0/1 127.0.0.1"
-	if got := redact(in); got != want {
+	if got := redact(in, ""); got != want {
 		t.Errorf("\n got %s\nwant %s", got, want)
+	}
+	if got := redact("nas.Home.example.com home.example.com example.com", "home.example.com"); got != "<tailnet> <tailnet> example.com" {
+		t.Errorf("Headscale names: %s", got)
+	}
+}
+
+func TestControlURL(t *testing.T) {
+	for in, want := range map[string]string{
+		"": "", "hs.example.com": "https://hs.example.com", "http://192.168.1.5:8080/": "http://192.168.1.5:8080",
+		"file:///etc/passwd": "error", "https://": "error", "https://a.example/web": "error", "https://me:pw@a.example": "error", "a b": "error",
+	} {
+		got, err := controlURL(in)
+		if err != nil {
+			got = "error"
+		}
+		if got != want {
+			t.Errorf("%q: got %q, want %q", in, got, want)
+		}
 	}
 }
 

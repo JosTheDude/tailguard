@@ -233,7 +233,11 @@ struct TailscaleSection: View {
                 } else {
                     DeviceList(client: client)
                 }
-            case "NeedsLogin": Button("Log In…") { client.login() }
+            case "NeedsLogin":
+                HStack {
+                    Button("Log In…") { client.login() }
+                    if s.accounts.isEmpty { Button("Custom Server…") { client.addCustomServer() } }
+                }
             case "NeedsMachineAuth":
                 Text("An admin needs to approve this Mac.").font(.callout).foregroundStyle(.secondary)
             case "": EmptyView()

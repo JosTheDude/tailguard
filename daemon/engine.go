@@ -467,7 +467,13 @@ func (e *Engine) diagnostics() string {
 		out, _ := run(c[0], c[1:]...)
 		fmt.Fprintf(&b, "\n$ %s\n%s", strings.Join(c, " "), out)
 	}
-	return redact(b.String())
+	magic := ""
+	if e.ts != nil {
+		if st, err := e.ts.status(); err == nil && st.CurrentTailnet != nil {
+			magic = st.CurrentTailnet.MagicDNSSuffix
+		}
+	}
+	return redact(b.String(), magic)
 }
 
 func text(err error) string {

@@ -141,7 +141,7 @@ private struct OldReply: Decodable {
             if resuming, wasCisco, !s.cisco { signInCisco() } // the server had ended the session
         }
         // Checked on every reply: if the link already existed, logging in changes nothing and no status follows
-        if openLogin, let url = URL(string: status.loginURL), url.scheme == "https" {
+        if openLogin, let url = URL(string: status.loginURL), ["https", "http"].contains(url.scheme) { // http: a custom server at home
             openLogin = false
             NSWorkspace.shared.open(url)
         }
@@ -177,9 +177,29 @@ private struct OldReply: Decodable {
         send("login")
     }
 
-    func addAccount() {
+    /// An empty server means Tailscale's own.
+    func addAccount(server: String = "") {
         openLogin = true
-        send("account-add")
+        send("account-add", name: server)
+    }
+
+    func addCustomServer() {
+        guard let typed = ask("Custom server", "The address of your own control server, such as Headscale.", example: "https://vpn.example.com"),
+              !typed.isEmpty else { return }
+        addAccount(server: typed)
+    }
+
+    private func ask(_ title: String, _ detail: String, example: String) -> String? {
+        let alert = NSAlert(), field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        alert.messageText = title
+        alert.informativeText = detail
+        field.placeholderString = example
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        alert.addButton(withTitle: "Continue")
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate(ignoringOtherApps: true)
+        return alert.runModal() == .alertFirstButtonReturn ? field.stringValue.trimmingCharacters(in: .whitespaces) : nil
     }
 
     func useAccount(_ id: String) {
@@ -204,17 +224,8 @@ private struct OldReply: Decodable {
     }
 
     func typeServer() {
-        let alert = NSAlert(), field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
-        alert.messageText = "Cisco VPN server"
-        alert.informativeText = "The address you would type into Cisco Secure Client."
-        field.placeholderString = "vpn.example.edu"
-        alert.accessoryView = field
-        alert.window.initialFirstResponder = field
-        alert.addButton(withTitle: "Continue")
-        alert.addButton(withTitle: "Cancel")
-        NSApp.activate(ignoringOtherApps: true)
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        guard let typed = CiscoServer(typed: field.stringValue) else { return error = "Type a server name such as vpn.example.edu. Custom ports are not supported." }
+        guard let text = ask("Cisco VPN server", "The address you would type into Cisco Secure Client.", example: "vpn.example.edu") else { return }
+        guard let typed = CiscoServer(typed: text) else { return error = "Type a server name such as vpn.example.edu. Custom ports are not supported." }
         useServer(typed)
     }
 

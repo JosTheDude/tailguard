@@ -53,6 +53,12 @@ These checks ran before anyone had logged in to Tailscale, on a network without 
 | It refuses a bad token, both at sign-in and in the bundled `openconnect` | Pass |
 | A real sign-in connects, reaches internal hosts and leaves other traffic alone | Pass, on an earlier build with Homebrew's openconnect |
 
+## Headscale
+
+| Check | Result |
+| --- | --- |
+| The bundled `tailscaled` logs in to a local Headscale 0.29.9 as two users and switches between them, without a real tunnel | Pass |
+
 ## CPU and memory, with `sudo scripts/idle.sh profile.conf`
 
 One 30-second run with Windscribe up, `tailscaled` waiting for a login and the app open. The Mac was in use, moving about 275 KB/s through the tunnel, so this is light use rather than idle.
@@ -73,6 +79,7 @@ One 30-second run with Windscribe up, `tailscaled` waiting for a login and the a
 - [ ] IPv6 leaks, on a network that has IPv6
 - [ ] Approved subnet routes
 - [ ] Switching between two real tailnets, including routes and MagicDNS
+- [ ] Headscale with a real tunnel, and in privacy mode while WireGuard is down
 - [ ] Sleep longer than a few minutes
 - [ ] Captive portals
 - [ ] CPU on a quiet Mac, and memory and battery against the two official apps

@@ -15,7 +15,6 @@ import (
 	"golang.zx2c4.com/wireguard/conn"
 	"golang.zx2c4.com/wireguard/device"
 	"golang.zx2c4.com/wireguard/tun/tuntest"
-	"tailscale.com/ipn"
 	"tailscale.com/tstest/integration/testcontrol"
 )
 
@@ -136,12 +135,7 @@ func TestTailnetSwitch(t *testing.T) {
 	}
 	login := func() (string, string) {
 		t.Helper()
-		prefs := ipn.NewPrefs()
-		prefs.ControlURL = control.URL
-		if err := ts.client.Start(ctx, ipn.Options{UpdatePrefs: prefs}); err != nil {
-			t.Fatal(err)
-		}
-		if err := ts.login(ctx); err != nil {
+		if err := ts.addAccount(ctx, control.URL); err != nil {
 			t.Fatal(err)
 		}
 		wait("login", func() bool { return ip() != "" && active() != "" })
@@ -150,13 +144,6 @@ func TestTailnetSwitch(t *testing.T) {
 
 	wait("start", func() bool { st, err := ts.status(); return err == nil && st.BackendState == "NeedsLogin" })
 	first, firstIP := login()
-	// Not addAccount: it would log in to the real control server before the stand-in could be set
-	if err := ts.client.SwitchToEmptyProfile(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if id, all, err := ts.accounts(); id != "" || len(all) != 1 || err != nil {
-		t.Fatalf("while adding: active %q, %v, %v", id, all, err)
-	}
 	second, secondIP := login()
 	if _, all, _ := ts.accounts(); first == second || firstIP == secondIP || len(all) != 2 || all[0].Tailnet == "" || all[0].Login == all[1].Login {
 		t.Fatalf("want two logins, got %v", all)

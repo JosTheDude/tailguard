@@ -3,8 +3,10 @@ package main
 import (
 	"cmp"
 	"context"
+	"errors"
 	"io"
 	"log"
+	"net/url"
 	"os/exec"
 	"slices"
 	"strings"
@@ -111,9 +113,35 @@ func (t *tailnet) login(ctx context.Context) error {
 	return t.client.StartLoginInteractive(ctx)
 }
 
+// controlURL checks an address typed for a self-hosted control server such as Headscale. Empty means Tailscale's own.
+func controlURL(typed string) (string, error) {
+	if typed == "" {
+		return "", nil
+	}
+	if !strings.Contains(typed, "://") {
+		typed = "https://" + typed
+	}
+	u, err := url.Parse(typed)
+	if err != nil || u.Scheme != "https" && u.Scheme != "http" || u.Hostname() == "" || u.User != nil || strings.Trim(u.Path, "/") != "" || u.RawQuery != "" {
+		return "", errors.New("type a server address such as https://vpn.example.com")
+	}
+	return u.Scheme + "://" + u.Host, nil
+}
+
 // addAccount leaves the current login saved and starts a new one.
-func (t *tailnet) addAccount(ctx context.Context) error {
+func (t *tailnet) addAccount(ctx context.Context, server string) error {
+	control, err := controlURL(server)
+	if err != nil {
+		return err
+	}
 	if err := t.client.SwitchToEmptyProfile(ctx); err != nil {
+		return err
+	}
+	// Through Start, because EditPrefs does not move a running tailscaled to another server. Even without a
+	// server this matters: an abandoned login leaves its server behind.
+	prefs := ipn.NewPrefs()
+	prefs.ControlURL = control
+	if err := t.client.Start(ctx, ipn.Options{UpdatePrefs: prefs}); err != nil {
 		return err
 	}
 	return t.login(ctx)
@@ -134,7 +162,11 @@ func (t *tailnet) accounts() (active string, all []Account, err error) {
 	defer cancel()
 	current, profiles, err := t.client.ProfileStatus(ctx)
 	for _, p := range profiles {
-		all = append(all, Account{ID: string(p.ID), Tailnet: cmp.Or(p.NetworkProfile.DomainName, p.Name), Login: p.Name})
+		a := Account{ID: string(p.ID), Tailnet: cmp.Or(p.NetworkProfile.DomainName, p.Name), Login: p.Name}
+		if u, err := url.Parse(p.ControlURL); err == nil && !ipn.IsLoginServerSynonym(p.ControlURL) {
+			a.Tailnet = cmp.Or(u.Host, a.Tailnet) // Headscale's own names are often as short as "sam"
+		}
+		all = append(all, a)
 	}
 	return string(current.ID), all, err
 }

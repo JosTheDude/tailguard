@@ -55,7 +55,7 @@ Then:
 2. Click the shield in the menu bar and choose **Install Helper…**.
 3. Set up the ones you use:
    - **WireGuard:** choose **Import Profile…** and pick a `.conf` file. Import more to switch between them.
-   - **Tailscale:** turn it on and choose **Log In…**. This Mac joins your tailnet as a new device. To use another one too, choose **Add Tailnet…** in the tailnet menu, then switch there. One is active at a time. Remove one in **Settings → Tailscale**.
+   - **Tailscale:** turn it on and choose **Log In…**. This Mac joins your tailnet as a new device. To use another one too, choose **Add Tailnet…** in the tailnet menu, then switch there. One is active at a time. Add or remove them in **Settings → Tailscale**, which is also where you add one from a custom server, such as your own [Headscale](https://headscale.net).
    - **Cisco:** pick or type your server, then turn it on and sign in.
 4. If you want it, turn on **Privacy mode** in Settings.
 

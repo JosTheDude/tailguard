@@ -194,8 +194,11 @@ private struct TailscalePane: View {
                 HStack {
                     Text("Tailnets")
                     Spacer()
-                    Button("Add…", systemImage: "plus") { if s.account.isEmpty { client.login() } else { client.addAccount() } }
-                        .controlSize(.small).disabled(s.tailscaleState.isEmpty)
+                    Menu("Add", systemImage: "plus") {
+                        Button("Tailscale…") { client.addAccount() }
+                        Button("Custom Server…") { client.addCustomServer() }
+                    }
+                    .fixedSize().controlSize(.small).disabled(s.tailscaleState.isEmpty)
                 }
             } footer: {
                 if !s.accounts.isEmpty { Text("Click a tailnet to use it. One is active at a time.").foregroundStyle(.secondary) }

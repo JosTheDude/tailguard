@@ -138,8 +138,12 @@ var (
 )
 
 // redact strips what identifies a person or network: public addresses, MACs, tailnet addresses and names.
-func redact(s string) string {
+// magic is the tailnet's own domain, which on Headscale can be anything.
+func redact(s, magic string) string {
 	s = reTail.ReplaceAllString(s, "<tailnet>.ts.net")
+	if magic != "" {
+		s = regexp.MustCompile(`(?i)\b(?:[a-z0-9-]+\.)*`+regexp.QuoteMeta(magic)+`\b`).ReplaceAllString(s, "<tailnet>")
+	}
 	return reIP.ReplaceAllStringFunc(s, func(m string) string {
 		if strings.Count(m, ":") == 5 && !strings.Contains(m, "::") {
 			return "<mac>"

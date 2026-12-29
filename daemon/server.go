@@ -124,8 +124,8 @@ func (e *Engine) do(r Request) error {
 		return nil
 	case "login":
 		return e.withTailnet((*tailnet).login)
-	case "account-add":
-		return e.withTailnet((*tailnet).addAccount)
+	case "account-add": // name is a self-hosted control server, or empty for Tailscale
+		return e.withTailnet(func(t *tailnet, ctx context.Context) error { return t.addAccount(ctx, r.Name) })
 	case "account": // name is the ID from Status
 		return e.withTailnet(func(t *tailnet, ctx context.Context) error { return t.useAccount(ctx, r.Name) })
 	case "account-delete":
