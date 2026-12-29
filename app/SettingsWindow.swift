@@ -56,6 +56,13 @@ struct SettingsView: View {
 private struct GeneralPane: View {
     @ObservedObject var client: Client
     @State private var atLogin = SMAppService.mainApp.status == .enabled
+    @AppStorage("checkUpdates") private var checkUpdates = true
+
+    private var updateDetail: String {
+        if let update = client.update { return "Version \(update) is available." }
+        guard let checked = client.updateChecked else { return "Not checked for updates yet." }
+        return "Up to date, checked \(checked.formatted(date: .abbreviated, time: .shortened))."
+    }
 
     private func setting(_ key: String, _ value: Bool) -> Binding<Bool> {
         Binding(get: { value }, set: { client.set(key, $0) })
@@ -89,6 +96,23 @@ private struct GeneralPane: View {
                         do { if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() } }
                         catch { client.error = error.localizedDescription }
                     }
+            }
+            Section("Updates") {
+                LabeledContent {
+                    if client.update != nil {
+                        Button("How to Update…") { client.showUpdate() }
+                    } else {
+                        Button("Check Now") { client.checkUpdate(asked: true) }.disabled(client.checkingUpdate)
+                    }
+                } label: {
+                    Text("Version \(Client.bundledVersion)")
+                    Text(updateDetail)
+                }
+                Toggle(isOn: $checkUpdates) {
+                    Text("Check for updates automatically")
+                    Text("Asks GitHub at most once a day, when you open Tailguard. Nothing is downloaded or installed.")
+                }
+                .accessibilityLabel("Check for updates automatically")
             }
         }
     }

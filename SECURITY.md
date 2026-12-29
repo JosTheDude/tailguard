@@ -21,9 +21,10 @@ Please report vulnerabilities privately through [GitHub security advisories](htt
 
 ## Network requests
 
-Besides the tunnels, Tailguard makes two kinds of request:
+Besides the tunnels, Tailguard makes three kinds of request:
 
 - `www.cloudflare.com/cdn-cgi/trace`, when WireGuard connects and when you open the menu, to show your public IP.
+- `github.com/JosTheDude/tailguard/releases/latest`, at most once a day when you open the menu or Settings, to see if there is a new version. A check that fails is tried again the next time you open them. Turn it off in **Settings > General**.
 - Your Cisco VPN server and the sign-in pages it sends you to, when you choose a server or turn it on.
 
 ## Post-quantum

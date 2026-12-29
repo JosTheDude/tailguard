@@ -91,6 +91,8 @@ Presets are kept in `~/Library/Application Support/Tailguard/presets.json`. The 
 
 ## Updating
 
+When a new version is out, the menu bar panel says so. Tailguard never downloads or installs it for you.
+
 ```sh
 brew upgrade --cask JosTheDude/tap/tailguard
 ```
@@ -121,6 +123,7 @@ The Settings window has these, plus your WireGuard profiles, tailnets, Cisco pre
 | Allow local network in privacy mode | On | Keeps printers, AirDrop and your router reachable. DNS to the router stays blocked |
 | Reconnect automatically | On | Retries WireGuard after failures, sleep and network changes |
 | Open at login | Off | |
+| Check for updates automatically | On | Asks GitHub for the newest version, at most once a day, when you open Tailguard |
 | Stay signed in when turned off | Off | Keeps a Cisco session, so turning it back on needs no sign-in |
 
 **Quit** turns everything off and restores your network. If the app crashes, the tunnels and the block stay up.

@@ -49,6 +49,9 @@ private struct OldReply: Decodable {
     @Published var error: String?
     @Published var publicIP: String?
     @Published var busy = false
+    @Published var update = Client.newer(UserDefaults.standard.string(forKey: "latestVersion"), than: Client.bundledVersion)
+    @Published var updateChecked = UserDefaults.standard.object(forKey: "updateChecked") as? Date
+    @Published var checkingUpdate = false
 
     private let log = Logger(subsystem: "io.github.josthedude.Tailguard", category: "client")
     private var connection: NWConnection?
@@ -165,6 +168,8 @@ private struct OldReply: Decodable {
         send("refresh")
         checkIP()
         loadPresets()
+        if UserDefaults.standard.object(forKey: "checkUpdates") as? Bool ?? true,
+           updateChecked.map({ Date.now.timeIntervalSince($0) > 86400 }) ?? true { checkUpdate() }
     }
 
     func login() {
@@ -279,6 +284,35 @@ private struct OldReply: Decodable {
             publicIP = ip
         }
     }
+
+    static func newer(_ latest: String?, than current: String) -> String? {
+        latest.flatMap { $0.compare(current, options: .numeric) == .orderedDescending ? $0 : nil }
+    }
+
+    /// GitHub redirects this address to the newest release, whose tag is the version. Only a check you asked for reports a failure.
+    func checkUpdate(asked: Bool = false) {
+        guard !checkingUpdate else { return }
+        checkingUpdate = true
+        if asked { error = nil }
+        Task {
+            defer { checkingUpdate = false }
+            var request = URLRequest(url: URL(string: "https://github.com/JosTheDude/tailguard/releases/latest")!, timeoutInterval: 15)
+            request.httpMethod = "HEAD"
+            guard let (_, response) = try? await URLSession(configuration: .ephemeral).data(for: request),
+                  (response as? HTTPURLResponse)?.statusCode == 200, response.url?.host() == "github.com",
+                  let version = response.url?.lastPathComponent.wholeMatch(of: #/v(\d+(?:\.\d+)+)/#)?.1 else {
+                if asked { error = "Could not check for updates. GitHub did not answer as expected." }
+                return
+            }
+            let latest = String(version)
+            update = Self.newer(latest, than: Self.bundledVersion)
+            updateChecked = .now
+            UserDefaults.standard.set(latest, forKey: "latestVersion")
+            UserDefaults.standard.set(updateChecked, forKey: "updateChecked")
+        }
+    }
+
+    func showUpdate() { NSWorkspace.shared.open(URL(string: "https://github.com/JosTheDude/tailguard#updating")!) }
 
     func importProfiles() {
         let panel = NSOpenPanel()

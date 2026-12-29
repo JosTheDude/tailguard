@@ -69,6 +69,14 @@ struct Popover: View {
                 Label(error, systemImage: "exclamationmark.triangle").font(.callout).fixedSize(horizontal: false, vertical: true)
             }
             Divider()
+            if let update = client.update {
+                HStack {
+                    Text("Tailguard \(update) is available").foregroundStyle(.secondary)
+                    Spacer()
+                    Button("How to Update…") { client.showUpdate() }.controlSize(.small)
+                }
+                .font(.callout)
+            }
             Footer(client: client)
         }
         .padding(14)

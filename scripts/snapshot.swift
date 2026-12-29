@@ -6,6 +6,8 @@ import SwiftUI
     static func main() {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
+        precondition(Client.newer("0.10.0", than: "0.9.1") == "0.10.0")
+        precondition(Client.newer("0.3.0", than: "0.3.0") == nil && Client.newer("0.2.9", than: "0.3.0") == nil && Client.newer(nil, than: "0.3.0") == nil)
         var up = Status()
         up.version = Client.bundledVersion
         up.state = "connected"
@@ -34,12 +36,13 @@ import SwiftUI
         save(editor, "\(out)/preset-editor.png")
         for (name, status, dark) in [("connected", up, false), ("connected-dark", up, true),
                                                ("blocked", blocked, true), ("first-run", fresh, false), ("devices", up, false),
-                                               ("adding-tailnet", adding, false), ("second-tailnet", second, false)] {
+                                               ("adding-tailnet", adding, false), ("second-tailnet", second, false), ("update", up, false)] {
             UserDefaults.standard.set(name == "devices", forKey: "showDevices")
             let client = Client()
             client.status = status
             client.helper = .ready
             client.publicIP = "203.0.113.24"
+            client.update = name == "update" ? "9.9.9" : nil
             var server = CiscoServer(host: "vpn.example.edu", group: "Students")
             server.groups = ["Staff", "Students"]
             client.server = name == "first-run" ? nil : server
