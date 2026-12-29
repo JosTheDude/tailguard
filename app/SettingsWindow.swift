@@ -38,7 +38,8 @@ struct SettingsView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if let error = client.error {
                     HStack {
-                        Label(error, systemImage: "exclamationmark.triangle").fixedSize(horizontal: false, vertical: true)
+                        // Not fixedSize: that makes the window's minimum height that of a one-word-wide column
+                        Label(error, systemImage: "exclamationmark.triangle")
                         Spacer()
                         Button("Dismiss") { client.error = nil }
                     }
