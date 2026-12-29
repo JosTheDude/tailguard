@@ -76,6 +76,7 @@ private struct OldReply: Decodable {
     private var connection: NWConnection?
     private var buffer = Data()
     private var openLogin = false
+    private var startingTailscale = false
     private var resuming = false
     private var installing = false
     private var lookup: Task<Void, Never>?
@@ -159,6 +160,7 @@ private struct OldReply: Decodable {
             if s.carrier != wasCarrier { checkIP() }
             if s.ciscoUp { resuming = false }
             if resuming, wasCisco, !s.cisco { signInCisco() } // the server had ended the session
+            if startingTailscale, s.tailscale, s.tailscaleState == "NeedsLogin" { startingTailscale = false; login() }
         }
         // Checked on every reply: if the link already existed, logging in changes nothing and no status follows
         if openLogin, let url = URL(string: status.loginURL), ["https", "http"].contains(url.scheme) { // http: a custom server at home
@@ -181,7 +183,16 @@ private struct OldReply: Decodable {
         connection.send(content: data + [10], completion: .idempotent)
     }
 
-    func set(_ key: String, _ value: Bool) { send("set", key: key, value: value) }
+    func set(_ key: String, _ value: Bool) {
+        startingTailscale = false
+        send("set", key: key, value: value)
+    }
+
+    /// Turns Tailscale on and opens the login page once it is ready for one.
+    func startTailscale() {
+        set("tailscale", true)
+        startingTailscale = true
+    }
 
     func opened() {
         connect()

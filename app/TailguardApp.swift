@@ -21,6 +21,7 @@ struct TailguardApp: App {
     let popover = NSPopover()
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private var updates: AnyCancellable?
+    private var settingUp = false
     private lazy var settings: NSWindow = {
         let content = NSHostingController(rootView: SettingsView(client: client))
         content.sceneBridgingOptions = [.title, .toolbars]
@@ -46,9 +47,21 @@ struct TailguardApp: App {
         updates = client.$status.combineLatest(client.$helper).sink { [weak self] status, helper in
             self?.item.button?.image = NSImage(systemSymbolName: helper == .ready ? status.symbol : "shield.slash",
                                                accessibilityDescription: "Tailguard: \(status.title)")
+            if helper == .ready, self?.settingUp == true { self?.showSetup() } // the password prompt closed the panel
         }
         client.openSettings = { [weak self] in self?.showSettings($0) }
         client.connect()
+        settingUp = client.helper == .missing || UserDefaults.standard.bool(forKey: "showSetup")
+        if client.helper == .missing { showSetup() }
+    }
+
+    /// A new user may not notice a menu bar icon, so the panel opens itself. It waits for macOS to place the icon.
+    private func showSetup() {
+        if client.helper != .missing { settingUp = false }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            if !self.popover.isShown { self.toggle() }
+            self.popover.behavior = .semitransient // a transient one closes at once if macOS does not give the app focus
+        }
     }
 
     /// Opening the app again while it runs, which also helps when the menu bar icon is hidden.
@@ -70,6 +83,7 @@ struct TailguardApp: App {
         if popover.isShown { return popover.performClose(nil) }
         client.opened()
         NSApp.activate(ignoringOtherApps: true)
+        popover.behavior = .transient
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         popover.contentViewController?.view.window?.makeKey()
     }

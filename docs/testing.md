@@ -83,6 +83,7 @@ One 30-second run with Windscribe up, `tailscaled` waiting for a login and the a
 
 ## Not tested yet
 
+- [ ] Setup from start to finish on a Mac that never had Tailguard
 - [ ] The whole live list above on the current version
 - [ ] All three tunnels on at once, and Cisco in privacy mode
 - [ ] Cisco across sleep, a Wi-Fi change and a dropped WireGuard tunnel

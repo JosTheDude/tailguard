@@ -17,6 +17,16 @@ import SwiftUI
         let session = Openconnect.parse("COOKIE='authcookie=a'b&user=s'\nHOST='192.0.2.1'\nCONNECT_URL='https://gw.example.edu:443/x'\n")
         precondition(session?.token == "authcookie=a'b&user=s" && session?.host == "gw.example.edu")
         precondition(GlobalProtect.answer { GlobalProtect.tag($0, in: "<!-- <saml-username>sam</saml-username><prelogin-cookie>abc=</prelogin-cookie> -->") }?.token == "abc=")
+        precondition(["io.tailscale.ipn.macsys", "com.windscribe.client", "com.wireguard.macos", "net.mullvad.vpn"].allSatisfy(OtherVPNApps.matches))
+        precondition(!["io.github.josthedude.Tailguard", "dev.warp.Warp-Stable", "com.cisco.webex.meetings"].contains(where: OtherVPNApps.matches))
+        let new = Client()
+        (new.server, new.helper, new.status.version) = (nil, .ready, Client.bundledVersion)
+        precondition(new.isNew)
+        new.status.profiles = ["New York"]
+        precondition(!new.isNew)
+        new.status.profiles = []; new.status.version = "0.1.0"
+        precondition(!new.isNew)
+        new.status.version = Client.bundledVersion
         var up = Status()
         up.version = Client.bundledVersion
         up.state = "connected"
@@ -48,6 +58,15 @@ import SwiftUI
         let editor = NSHostingView(rootView: PresetEditor(preset: CiscoPreset(name: "Example University", host: "vpn.example.edu", group: "Students", login: "login.example.edu"), isNew: false) { _ in }.background(Color(nsColor: .windowBackgroundColor)))
         editor.frame.size = editor.fittingSize
         save(editor, "\(out)/preset-editor.png")
+        for (name, step) in [("setup-1", AnyView(InstallStep(client: new))), ("setup-2", AnyView(QuitStep(names: ["Tailscale", "Windscribe"], quit: {}, skip: {}))),
+                             ("setup-3", AnyView(PickStep(client: new) {}))] {
+            for dark in [false, true] {
+                let view = NSHostingView(rootView: step.padding(14).frame(width: 320).background(Color(nsColor: .windowBackgroundColor)))
+                view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+                view.frame.size = view.fittingSize
+                save(view, "\(out)/\(name)\(dark ? "-dark" : "").png")
+            }
+        }
         for (name, status, dark) in [("connected", up, false), ("connected-dark", up, true),
                                                ("blocked", blocked, true), ("first-run", fresh, false), ("devices", up, false),
                                                ("adding-tailnet", adding, false), ("second-tailnet", second, false), ("exit-node", exit, false), ("update", up, false), ("fortinet", up, false)] {

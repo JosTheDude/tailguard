@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- New users are walked through setup: installing the helper, quitting other VPN apps, and picking what to use first. The panel opens by itself the first time.
+
 ## 0.4.0-beta.2 - 2026-12-29
 
 - Cisco is now part of **Special**, in the menu bar panel and in Settings. Your server, presets and saved logins carry over.

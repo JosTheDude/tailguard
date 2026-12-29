@@ -49,11 +49,13 @@ extension Status {
 
 struct Popover: View {
     @ObservedObject var client: Client
+    @AppStorage("setupSkipped") private var setupSkipped = false
+    @State private var showSetup = UserDefaults.standard.bool(forKey: "showSetup") // only for trying it, see CONTRIBUTING.md
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if client.helper == .missing {
-                Setup(client: client)
+            if client.helper == .missing || client.helper == .ready && (showSetup || client.isNew && !setupSkipped) {
+                Setup(client: client) { (setupSkipped, showSetup) = (true, false) }
             } else {
                 Header(client: client)
                 if client.helperOutdated {
@@ -85,19 +87,6 @@ struct Popover: View {
         }
         .padding(14)
         .frame(width: 320)
-    }
-}
-
-struct Setup: View {
-    @ObservedObject var client: Client
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Set up Tailguard").font(.headline)
-            Text("Tailguard needs a small background helper to manage routes, DNS and the firewall. macOS will ask for an administrator password.")
-                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            Button("Install Helper…") { client.helperCommand("install") }
-                .buttonStyle(.borderedProminent).disabled(client.busy)
-        }
     }
 }
 
