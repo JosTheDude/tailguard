@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0-beta.1 - 2026-12-29
 
 - You can log in to several tailnets and switch between them from the menu bar panel. Manage them in Settings > Tailscale.
 - Beta: use several tailnets at the same time. It is off by default, in Settings > Tailscale.
