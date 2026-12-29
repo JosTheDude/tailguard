@@ -56,9 +56,20 @@ Then open Tailguard and:
 <details>
 <summary><b>Try the beta</b></summary>
 
-Betas have new features early, and more bugs. Download the zip of the newest one marked **Pre-release** from [Releases](https://github.com/JosTheDude/tailguard/releases) and follow the steps above, replacing the app if you already have it. Then choose **Update Helper…** in the menu bar panel. Your settings and logins are kept.
+Betas have new features early, and more bugs.
 
-Tailguard tells you when the finished version is out, but not about newer betas.
+```sh
+brew install --cask JosTheDude/tap/tailguard@beta
+```
+
+Already have Tailguard? Your settings and logins are kept either way:
+
+- **From Homebrew:** run `brew uninstall --cask tailguard` first.
+- **From the zip:** add `--force` to the command above.
+
+Then open Tailguard and choose **Update Helper…** when it offers. `brew upgrade --cask tailguard@beta` gets you newer betas, and the finished version once it is out. Tailguard itself doesn't tell you about new betas.
+
+Without Homebrew, download the zip of the newest version marked **Pre-release** from [Releases](https://github.com/JosTheDude/tailguard/releases) and follow the steps above.
 
 </details>
 
