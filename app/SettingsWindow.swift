@@ -192,6 +192,14 @@ private struct CiscoPane: View {
                     }
                 }
             }
+            Section("Session") {
+                Toggle(isOn: Binding(get: { client.status.keepCisco }, set: { client.set("keepCisco", $0) })) {
+                    Text("Stay signed in when turned off")
+                    Text("Turning it back on skips the sign-in while your server allows it. Quitting Tailguard logs you out.")
+                }
+                .accessibilityLabel("Stay signed in when turned off")
+            }
+            .disabled(client.helper != .ready)
         }
         .sheet(item: $editing) { edit in
             PresetEditor(preset: edit.index.map { client.presets[$0] } ?? CiscoPreset(name: "", host: ""), isNew: edit.index == nil) { preset in

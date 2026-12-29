@@ -26,6 +26,7 @@ type Config struct {
 	Privacy   bool
 	LAN       bool
 	Reconnect bool
+	KeepCisco bool // turning Cisco off leaves its session signed in
 	Paused    bool // the app was quit: leave the network alone until it is opened again
 	Active    string
 	Profiles  map[string]*Profile
@@ -56,6 +57,8 @@ type Status struct {
 	CiscoUp        bool     `json:"ciscoUp"`
 	CiscoIP        string   `json:"ciscoIP"`
 	CiscoError     string   `json:"ciscoError"`
+	CiscoKept      bool     `json:"ciscoKept"` // off, but still signed in
+	KeepCisco      bool     `json:"keepCisco"`
 	Profiles       []string `json:"profiles"`
 	Active         string   `json:"active"`
 }
@@ -65,7 +68,8 @@ type Engine struct {
 	cfg      Config
 	tun      *tunnel
 	ts       *tailnet
-	cisco    *cisco // not in Config: every session needs a fresh sign-in
+	cisco    *cisco // not in Config: session tokens stay in memory
+	kept     *cisco // turned off, but its session is still signed in
 	loaded   string // the pf rules in force
 	pfErr    error
 	wgErr    error
@@ -146,6 +150,9 @@ func (e *Engine) change(edit func(*Config) error) error {
 // apply makes the system match the config. Order matters: block first, unblock last.
 func (e *Engine) apply() {
 	c := &e.cfg
+	if c.Paused {
+		e.stopCisco(false) // first, because logging off can need WireGuard
+	}
 	privacy := c.Privacy && !c.Paused
 	if privacy {
 		e.guard()
@@ -165,9 +172,6 @@ func (e *Engine) apply() {
 	} else if e.ts != nil {
 		e.ts.stop()
 		e.ts = nil
-	}
-	if c.Paused {
-		e.stopCisco()
 	}
 	e.routeCisco()
 	if !privacy {
@@ -371,7 +375,7 @@ func (e *Engine) login() error {
 func (e *Engine) shutdown() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.stopCisco()
+	e.stopCisco(false)
 	e.disconnect()
 	if e.ts != nil {
 		e.ts.stop()
@@ -389,7 +393,7 @@ func (e *Engine) status() Status {
 		Version: version, WireGuard: c.WireGuard, Tailscale: c.Tailscale, Privacy: c.Privacy, LAN: c.LAN,
 		Reconnect: c.Reconnect, Active: c.Active, Profiles: slices.Sorted(maps.Keys(c.Profiles)), Devices: []Device{},
 		WireGuardError: text(e.wgErr), TailscaleError: text(e.tsErr), PrivacyError: text(e.pfErr),
-		Cisco: e.cisco != nil, CiscoError: text(e.ciscoErr),
+		Cisco: e.cisco != nil, CiscoError: text(e.ciscoErr), CiscoKept: e.kept != nil, KeepCisco: c.KeepCisco,
 		PrivacyActive: c.Privacy && !c.Paused && e.loaded != "" && e.pfErr == nil,
 	}
 	if s.Profiles == nil {

@@ -37,6 +37,7 @@ type cisco struct {
 	cmd      *exec.Cmd
 	host     string
 	endpoint netip.Addr
+	token    string
 	via      path
 	ip       string // set once the tunnel is configured
 	up       bool
@@ -82,8 +83,13 @@ func startOpenconnect(bin, script, token string, args []string, event func(*cisc
 	return c, nil
 }
 
-func (c *cisco) stop() {
-	c.cmd.Process.Signal(syscall.SIGTERM) // logs the session off
+// stop ends openconnect. SIGHUP leaves the session on the server, so its token works again; SIGTERM logs it off.
+func (c *cisco) stop(keep bool) {
+	sig := syscall.SIGTERM
+	if keep {
+		sig = syscall.SIGHUP
+	}
+	c.cmd.Process.Signal(sig)
 	select {
 	case <-c.done:
 	case <-time.After(5 * time.Second):
@@ -209,8 +215,8 @@ func clearCiscoDNS() {
 	}
 }
 
-// startCisco connects with a session token from the app's sign-in window. The token is never saved, so a session
-// that ends stays ended until the user signs in again.
+// startCisco connects with a session token from the app's sign-in window. The token is never written to disk, so a
+// session that ends stays ended until the user signs in again.
 func (e *Engine) startCisco(host, token string) error {
 	if !domainName.MatchString(host) || !strings.Contains(host, ".") {
 		return errors.New("that is not a server name")
@@ -218,7 +224,7 @@ func (e *Engine) startCisco(host, token string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	defer e.report()
-	e.stopCisco()
+	e.stopCisco(false)
 	if o := otherVPN(); o != "" {
 		return fmt.Errorf("another VPN is using %s. Quit it, then try again", o)
 	}
@@ -226,9 +232,31 @@ func (e *Engine) startCisco(host, token string) error {
 	if err != nil {
 		return err
 	}
-	c, err := startOpenconnect(filepath.Join(home, "openconnect"), filepath.Join(home, "tailguardd"), token,
-		[]string{"--cafile=/etc/ssl/cert.pem", "--resolve=" + host + ":" + ip.String(), host},
-		e.ciscoChanged,
+	return e.openCisco(host, ip, token)
+}
+
+// resumeCisco turns a kept session back on. If the server has ended it, openconnect exits and the user signs in again.
+func (e *Engine) resumeCisco() error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	defer e.report()
+	if e.kept == nil {
+		return errors.New("the session ended. Turn it on to sign in again")
+	}
+	// Checked first, so being offline does not use up the session
+	if _, _, err := physicalRoute(); err != nil {
+		return err
+	}
+	if o := otherVPN(); o != "" {
+		return fmt.Errorf("another VPN is using %s. Quit it, then try again", o)
+	}
+	k := e.kept
+	e.kept, e.ciscoErr = nil, nil
+	return e.openCisco(k.host, k.endpoint, k.token)
+}
+
+func (e *Engine) openCisco(host string, ip netip.Addr, token string) error {
+	c, err := runOpenconnect(host, ip, token, e.ciscoChanged,
 		func(c *cisco, last string) {
 			e.mu.Lock()
 			defer e.mu.Unlock()
@@ -236,17 +264,22 @@ func (e *Engine) startCisco(host, token string) error {
 				return // we stopped it
 			}
 			log.Printf("cisco: openconnect exited: %s", last)
-			e.stopCisco()
+			e.stopCisco(false)
 			e.ciscoErr = errors.New("the session ended. Turn it on to sign in again")
 			e.report()
 		})
 	if err != nil {
 		return err
 	}
-	c.host, c.endpoint = host, ip
+	c.host, c.endpoint, c.token = host, ip, token
 	e.cisco = c
 	e.routeCisco()
 	return nil
+}
+
+func runOpenconnect(host string, ip netip.Addr, token string, event func(*cisco, map[string]string), exited func(*cisco, string)) (*cisco, error) {
+	return startOpenconnect(filepath.Join(home, "openconnect"), filepath.Join(home, "tailguardd"), token,
+		[]string{"--cafile=/etc/ssl/cert.pem", "--resolve=" + host + ":" + ip.String(), host}, event, exited)
 }
 
 func (e *Engine) ciscoChanged(c *cisco, env map[string]string) {
@@ -263,7 +296,7 @@ func (e *Engine) ciscoChanged(c *cisco, env map[string]string) {
 		}
 		if err != nil {
 			log.Printf("cisco: %v", err)
-			e.stopCisco()
+			e.stopCisco(false)
 			e.ciscoErr = err
 			break
 		}
@@ -276,16 +309,47 @@ func (e *Engine) ciscoChanged(c *cisco, env map[string]string) {
 	e.report()
 }
 
-func (e *Engine) stopCisco() {
+// stopCisco turns the tunnel off. With keep the session stays signed in, to be resumed; without, any session is logged off.
+func (e *Engine) stopCisco(keep bool) {
 	e.ciscoErr = nil
-	if e.cisco == nil {
-		return
+	if c := e.cisco; c != nil {
+		e.cisco = nil
+		clearCiscoDNS()
+		c.stop(keep) // destroys the interface, and its routes with it
+		run("/sbin/route", "-n", "delete", "-host", c.endpoint.String())
+		if keep {
+			e.kept = c
+		}
 	}
-	c := e.cisco
-	e.cisco = nil
-	clearCiscoDNS()
-	c.stop() // destroys the interface, and its routes with it
-	run("/sbin/route", "-n", "delete", "-host", c.endpoint.String())
+	if k := e.kept; k != nil && !keep {
+		e.kept = nil
+		if err := logOff(func(event func(*cisco, map[string]string), exited func(*cisco, string)) (*cisco, error) {
+			return runOpenconnect(k.host, k.endpoint, k.token, event, exited)
+		}); err != nil {
+			log.Printf("cisco: could not log off, the session stays until the server ends it: %v", err)
+		}
+	}
+}
+
+// logOff ends a kept session. Only a connected openconnect can say goodbye, so it connects for a moment, without
+// routes or DNS.
+func logOff(start func(event func(*cisco, map[string]string), exited func(*cisco, string)) (*cisco, error)) error {
+	connected, ended := make(chan struct{}, 9), make(chan string, 1)
+	c, err := start(func(*cisco, map[string]string) { connected <- struct{}{} }, // the script only runs once connected
+		func(_ *cisco, last string) { ended <- last })
+	if err != nil {
+		return err
+	}
+	select {
+	case <-connected:
+		c.stop(false)
+		return nil
+	case last := <-ended:
+		return errors.New(last)
+	case <-time.After(4 * time.Second): // quitting waits for this
+		c.stop(false)
+		return errors.New("the server did not answer")
+	}
 }
 
 // routeCisco keeps the VPN server reachable outside its own tunnel: through WireGuard when that carries public

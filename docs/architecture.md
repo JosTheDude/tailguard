@@ -48,7 +48,7 @@ The app signs in, the daemon connects. The app talks to the server the way Cisco
 
 `openconnect` normally runs a script that changes routes and DNS. Here the script is `tailguardd cisco-event`, which hands the server's settings back over a pipe, so the daemon stays the only writer. Anything but a split tunnel is refused.
 
-A session token is not saved, so an ended session needs a new sign-in. While one lasts, `openconnect` reconnects by itself, and the daemon tells it to when the way to the server changes.
+A session token is never written to disk, so an ended session needs a new sign-in. Turning Cisco off logs the session off (`SIGTERM`), or with `KeepCisco` only disconnects (`SIGHUP`) and keeps the token in memory to resume. Logging off a kept session means connecting again for a moment, since only a connected `openconnect` can do it. While one lasts, `openconnect` reconnects by itself, and the daemon tells it to when the way to the server changes.
 
 `scripts/openconnect.sh` builds it from pinned sources, because Homebrew's needs 13 more libraries and loads plugins from user-writable folders, which a root process must not.
 

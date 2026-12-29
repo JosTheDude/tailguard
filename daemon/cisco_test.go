@@ -122,11 +122,29 @@ func TestCiscoSession(t *testing.T) {
 	case <-time.After(15 * time.Second):
 		t.Fatal("no settings arrived")
 	}
-	c.stop()
+	c.stop(true)
+	select {
+	case <-loggedOff:
+		t.Error("keeping the session logged it off")
+	case <-time.After(500 * time.Millisecond):
+	}
+
+	// The kept token connects again, and logging off reaches the server
+	open := func(token string) func(func(*cisco, map[string]string), func(*cisco, string)) (*cisco, error) {
+		return func(event func(*cisco, map[string]string), exited func(*cisco, string)) (*cisco, error) {
+			return startOpenconnect(bin, script, token, args, event, exited)
+		}
+	}
+	if err := logOff(open(token)); err != nil {
+		t.Error(err)
+	}
 	select {
 	case <-loggedOff:
 	case <-time.After(5 * time.Second):
 		t.Error("stopping did not log the session off")
+	}
+	if err := logOff(open("wrong")); err == nil {
+		t.Error("logging off a session the server had ended gave no error")
 	}
 }
 

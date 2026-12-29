@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0 - unreleased
+
+- Cisco can stay signed in when you turn it off, so turning it back on skips the sign-in and any second step. It is off by default, in Settings > Cisco.
+- Fixed the Settings window sliding up under its title bar whenever it had an error to show, which also hid the error.
+- Quitting now logs a Cisco session off before WireGuard goes down, so the server hears about it.
+
 ## 0.2.0 - 2026-12-28
 
 - WireGuard now works with any provider or your own server, not just Windscribe, including configs that only cover some networks.

@@ -129,7 +129,15 @@ func (e *Engine) do(r Request) error {
 		}
 		e.mu.Lock()
 		defer e.mu.Unlock()
-		e.stopCisco()
+		e.stopCisco(e.cfg.KeepCisco)
+		e.report()
+		return nil
+	case "cisco-resume":
+		return e.resumeCisco()
+	case "cisco-logout": // also turns it off
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		e.stopCisco(false)
 		e.report()
 		return nil
 	case "pause", "resume":
@@ -137,7 +145,7 @@ func (e *Engine) do(r Request) error {
 	case "reset":
 		return e.change(func(c *Config) error {
 			c.WireGuard, c.Tailscale, c.Privacy = false, false, false
-			e.stopCisco()
+			e.stopCisco(false)
 			return nil
 		})
 	case "set":
@@ -153,6 +161,11 @@ func (e *Engine) do(r Request) error {
 				c.LAN = r.Value
 			case "reconnect":
 				c.Reconnect = r.Value
+			case "keepCisco":
+				c.KeepCisco = r.Value
+				if !r.Value && e.cisco == nil {
+					e.stopCisco(false)
+				}
 			default:
 				return errors.New("unknown setting")
 			}

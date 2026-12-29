@@ -15,7 +15,7 @@ struct Status: Codable, Equatable {
     var devices: [Device] = []
     var privacy = false, privacyActive = false, privacyError = ""
     var lan = false, reconnect = false
-    var cisco = false, ciscoUp = false, ciscoIP = "", ciscoError = ""
+    var cisco = false, ciscoUp = false, ciscoIP = "", ciscoError = "", ciscoKept = false, keepCisco = false
     var profiles: [String] = [], active = ""
 }
 
@@ -48,6 +48,7 @@ private struct OldReply: Decodable {
     private var connection: NWConnection?
     private var buffer = Data()
     private var openLogin = false
+    private var resuming = false
     private var installing = false
     private var lookup: Task<Void, Never>?
     private var signIn: CiscoWindow?
@@ -123,10 +124,12 @@ private struct OldReply: Decodable {
 
     private func handle(_ reply: Reply) {
         if let s = reply.status {
-            let wasUp = status.wireguardUp, wasActive = status.active
+            let wasUp = status.wireguardUp, wasActive = status.active, wasCisco = status.cisco
             status = s
             helper = .ready
             if s.wireguardUp != wasUp || s.active != wasActive { checkIP() }
+            if s.ciscoUp { resuming = false }
+            if resuming, wasCisco, !s.cisco { signInCisco() } // the server had ended the session
         }
         // Checked on every reply: if the link already existed, logging in changes nothing and no status follows
         if openLogin, let url = URL(string: status.loginURL), url.scheme == "https" {
@@ -137,6 +140,7 @@ private struct OldReply: Decodable {
         if let done = reply.done {
             busy = false
             if done != "refresh" && done != "resume" { error = reply.error }
+            if done == "cisco-resume", reply.error != nil { resuming = false }
             if done == "pause" { NSApp.terminate(nil) }
         }
     }
@@ -200,20 +204,30 @@ private struct OldReply: Decodable {
             defer { busy = false }
             do {
                 let found = try await Cisco.groups(wanted)
-                if status.cisco { send("cisco") }
+                logOutCisco()
                 server = found
             } catch { self.error = error.localizedDescription }
         }
     }
 
     func useGroup(_ group: String) {
-        if status.cisco { send("cisco") }
+        logOutCisco()
         server?.group = group
     }
 
-    /// Each session needs its own sign-in, so turning it on opens the server's login page.
+    /// Turning it on resumes a session that is still signed in, and otherwise opens the server's login page.
     func setCisco(_ on: Bool) {
-        guard on else { return send("cisco") }
+        resuming = on && status.ciscoKept
+        if resuming { send("cisco-resume") } else if on { signInCisco() } else { send("cisco") }
+    }
+
+    func logOutCisco() {
+        resuming = false
+        if status.cisco || status.ciscoKept { send("cisco-logout") }
+    }
+
+    private func signInCisco() {
+        resuming = false
         guard !signingIn, let server else { return }
         signingIn = true
         error = nil

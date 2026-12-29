@@ -67,6 +67,8 @@ Most VPN providers let you download one, for example [Windscribe](https://windsc
 
 Works with servers made for Cisco Secure Client (AnyConnect) that sign you in on a web page. You sign in for every session; Tailguard can't reconnect one that has ended.
 
+**Staying signed in.** Turning Cisco off normally logs you out. With **Settings → Cisco → Stay signed in when turned off**, turning it back on resumes the same session, with no sign-in or second step, for as long as the server keeps it. **Log Out** in the menu, switching server or group, and quitting all end it.
+
 **Presets.** To put servers in the menu by name, add them in **Settings → Cisco**. Only a name and a server are required.
 
 A preset's **login site** is the one your sign-in page is on. With it, Tailguard offers to keep that login in your Keychain and fill it in next time, leaving only a second step such as Duo to you. It works on pages that ask for the name and password together.
@@ -119,6 +121,7 @@ The Settings window has these, plus your WireGuard profiles, Cisco presets and t
 | Allow local network in privacy mode | On | Keeps printers, AirDrop and your router reachable. DNS to the router stays blocked |
 | Reconnect automatically | On | Retries WireGuard after failures, sleep and network changes |
 | Open at login | Off | |
+| Stay signed in when turned off | Off | Keeps a Cisco session, so turning it back on needs no sign-in |
 
 **Quit** turns everything off and restores your network. If the app crashes, the tunnels and the block stay up.
 

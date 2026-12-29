@@ -266,6 +266,13 @@ struct CiscoSection: View {
                 Text("Connecting…").font(.callout).foregroundStyle(.secondary)
             } else if !s.ciscoError.isEmpty {
                 Text(s.ciscoError.sentence).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            } else if s.ciscoKept {
+                HStack {
+                    Text("Still signed in").foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Log Out") { client.logOutCisco() }.controlSize(.small)
+                }
+                .font(.callout)
             }
         }
         .disabled(client.helper != .ready || client.signingIn)
