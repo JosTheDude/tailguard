@@ -153,7 +153,7 @@ func uninstall() error {
 	pfDisable()
 	clearDNS()
 	clearCiscoDNS()
-	os.Remove(searchFile)
+	writeResolvers(resolverDir, nil)
 	run(filepath.Join(home, "tailscaled"), "--cleanup", "--tun="+tsTun)
 	return errors.Join(os.RemoveAll(home), os.RemoveAll(filepath.Dir(socketPath)), remove(plistPath), remove(logPath))
 }

@@ -123,15 +123,17 @@ func (e *Engine) do(r Request) error {
 		e.reconnect()
 		return nil
 	case "login":
-		return e.withTailnet((*tailnet).login)
+		return e.withTailnet(r.Name, (*tailnet).login)
 	case "account-add": // name is a self-hosted control server, or empty for Tailscale
-		return e.withTailnet(func(t *tailnet, ctx context.Context) error { return t.addAccount(ctx, r.Name) })
-	case "account": // name is the ID from Status
-		return e.withTailnet(func(t *tailnet, ctx context.Context) error { return t.useAccount(ctx, r.Name) })
+		return e.addTailnet(r.Name)
+	case "account": // name is the ID from Status, value whether it is on
+		return e.change(func(c *Config) error { return c.turnTailnet(r.Name, r.Value) })
+	case "account-main":
+		return e.change(func(c *Config) error { return c.useTailnet(r.Name) })
 	case "account-delete":
-		return e.withTailnet(func(t *tailnet, ctx context.Context) error { return t.deleteAccount(ctx, r.Name) })
+		return e.deleteTailnet(r.Name)
 	case "exit": // name is a device's ID, or empty for none
-		return e.withTailnet(func(t *tailnet, ctx context.Context) error { return e.useExit(t, ctx, r.Name) })
+		return e.withTailnet("", func(t *tailnet, ctx context.Context) error { return e.useExit(t, ctx, r.Name) })
 	case "cisco": // name is the server and config the session token from the sign-in window, or empty to disconnect
 		if r.Config != "" {
 			return e.startCisco(r.Name, r.Config)

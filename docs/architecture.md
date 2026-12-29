@@ -37,9 +37,19 @@ The app and daemon exchange one JSON object per line over `/var/run/tailguard/ta
 
 `tailscaled` runs `route` itself, and on macOS asks for an exit node as a literal default route. The Mac's own default already has that slot, so adding a second fails and deleting it could remove the Mac's. So `tailscaled` gets a `PATH` where `route` is `tailguardd`, which swaps in the halves and never deletes ones that WireGuard holds.
 
+### Several tailnets
+
+Each tailnet that is on has its own `tailscaled`, folder of keys and `utun`. The main one runs as described above, on `utun8472`. The others are on `utun8474` and up, and differ in three ways, because `tailscaled` does not expect company:
+
+- **Routes.** Every `tailscaled` asks for all of `100.64.0.0/10`, the Tailscale IPv6 range and `100.100.100.100`. The `route` stand-in drops those for the others, and `tailguardd` adds one route per device instead, except for addresses another tailnet already uses. Subnet routes go through, and the stand-in stops one tailnet from deleting another's.
+- **DNS settings.** Each `tailscaled` deletes every resolver file any `tailscaled` wrote. So the others run in a `sandbox-exec` profile that refuses to write `/etc/resolver` or run `scutil`, which they report as a health warning and otherwise ignore.
+- **Names.** All of them would answer on `100.100.100.100`. For the others, `tailguardd` writes an `/etc/resolver` file that points the tailnet's domain at a port on `127.0.0.1`, and answers there by asking that `tailscaled` over its socket.
+
+Making another tailnet the main one restarts both.
+
 ## DNS
 
-A full-tunnel profile's resolver is published to the SystemConfiguration dynamic store as the default resolver. It is gone after a reboot and never touches saved settings. `tailscaled` adds `/etc/resolver` entries for tailnet names, which take priority. With an exit node it publishes a default resolver instead, and macOS ignores the search domain that comes with it, so `tailguardd` adds that domain in `/etc/resolver/search.tailguard`. A partial profile's resolver is only used for the domains in its `DNS` line.
+A full-tunnel profile's resolver is published to the SystemConfiguration dynamic store as the default resolver. It is gone after a reboot and never touches saved settings. `tailscaled` adds `/etc/resolver` entries for tailnet names, which take priority. With an exit node it publishes a default resolver instead, and macOS ignores the search domain that comes with it, so `tailguardd` adds that domain in `/etc/resolver/search.tailguard`. The same file lists the domains of the other tailnets, so short names work in all of them, the main one first. A partial profile's resolver is only used for the domains in its `DNS` line.
 
 The Cisco server's resolvers get `/etc/resolver` entries too, for the domains it sends and its own domain. Each file starts with `# Added by Tailguard`, so only those are removed.
 
@@ -59,7 +69,7 @@ A session token is never written to disk, so an ended session needs a new sign-i
 
 The rules live in the anchor `com.apple/250.Tailguard`, which the stock `/etc/pf.conf` already evaluates. pf is enabled with a reference-counted token, so releasing it never switches pf off for something else.
 
-Allowed out: loopback, the three tunnels, the private group ID, DHCP, IPv6 neighbour discovery and, if enabled, private LAN ranges. Everything else is rejected, including DNS to the router. The rules keep no state. pf states are not tied to an interface, so a stateful rule could let a tunnel connection carry on over Wi-Fi after the tunnel drops.
+Allowed out: loopback, our tunnels, the private group ID, DHCP, IPv6 neighbour discovery and, if enabled, private LAN ranges. Everything else is rejected, including DNS to the router. The rules keep no state. pf states are not tied to an interface, so a stateful rule could let a tunnel connection carry on over Wi-Fi after the tunnel drops.
 
 The block is loaded before any route changes and removed after. It survives a daemon crash, because the rules live in the kernel and launchd restarts the daemon. It does not survive a reboot: there is a short gap until launchd starts the daemon.
 

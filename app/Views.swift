@@ -31,6 +31,7 @@ extension Status {
         case "reconnecting": return privacyActive ? "Public traffic is blocked until WireGuard is up." : "Public traffic may use your normal connection."
         case "blocked": return "Privacy mode is blocking public traffic because WireGuard is not up."
         case "partial" where cisco && !wireguard && !tailscale: return "Only the Cisco VPN is on. Public traffic uses your normal connection."
+        case "partial" where tailscaleState == "Running" && extras.contains { $0.state != "Running" }: return "Not every tailnet is up. See below."
         case "partial": return wireguardUp ? "WireGuard is up. The tailnet is not." : tailscaleState == "Running"
             ? "The tailnet is up. Public traffic uses your normal connection." : "Something needs your attention below."
         default: return "Your network is untouched."
@@ -199,21 +200,32 @@ struct TailscaleSection: View {
             }
             if !s.accounts.isEmpty {
                 HStack {
-                    Text("Tailnet").foregroundStyle(.secondary)
+                    Text(s.extras.isEmpty ? "Tailnet" : "Tailnets").foregroundStyle(.secondary)
                     Spacer()
-                    Menu(short(s.accounts.first { $0.id == s.account }?.tailnet ?? "Choose…")) {
-                        ForEach(s.accounts, id: \.id) { a in
-                            Button(a.title) { client.useAccount(a.id) }
+                    Menu(s.extras.isEmpty ? short(s.accounts.first { $0.id == s.account }?.name ?? "Choose…") : "\(s.extras.count + 1) on") {
+                        ForEach(s.accounts.filter { !$0.login.isEmpty }, id: \.id) { a in
+                            Toggle(a.title, isOn: Binding(get: { a.on }, set: { client.turnAccount(a.id, on: $0) }))
+                                .disabled(a.on && s.extras.isEmpty) // the last one goes off with Tailscale itself
                         }
                         Divider()
-                        if !s.account.isEmpty { // otherwise one is being added, and Log In… continues it
-                            Button("Add Tailnet…") { client.addAccount() }
-                        }
+                        Button("Add Tailnet…") { client.addAccount() }.disabled(s.tailscaleState.isEmpty)
                         Button("Manage Tailnets…") { client.openSettings(.tailscale) }
                     }
                     .fixedSize()
                 }
                 .font(.callout)
+            }
+            ForEach(s.extras.filter { $0.state != "Running" }, id: \.id) { a in
+                HStack {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(a.name).lineLimit(1).truncationMode(.middle)
+                        Text(a.detail).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if a.state == "NeedsLogin" { Button("Log In…") { client.login(a.id) } }
+                    if a.login.isEmpty { Button("Cancel") { client.send("account-delete", name: a.id) } }
+                }
+                .font(.callout).controlSize(.small)
             }
             switch s.tailscaleState {
             case "Running":
@@ -250,7 +262,7 @@ struct TailscaleSection: View {
                 }
                 if !showDevices {
                     EmptyView()
-                } else if s.devices.count > 12 {
+                } else if s.devices.count + s.extras.count > 12 {
                     // Runs into the popover's 14 pt padding so the scroll bar misses the copy buttons
                     ScrollView { DeviceList(client: client).padding(.trailing, 14) }.frame(height: 300).padding(.trailing, -14)
                 } else {
@@ -336,12 +348,22 @@ struct CiscoSection: View {
 struct DeviceList: View {
     @ObservedObject var client: Client
     var body: some View {
+        let s = client.status
         VStack(alignment: .leading, spacing: 6) {
-            ForEach(client.status.devices, id: \.self) { d in
+            ForEach(Array(s.devices.enumerated()), id: \.element) { i, d in
+                if !s.extras.isEmpty, i == 0 || s.devices[i - 1].tailnet != d.tailnet {
+                    Text(s.accounts.first { $0.id == d.tailnet }?.name ?? "").font(.caption).foregroundStyle(.secondary)
+                        .lineLimit(1).padding(.top, i == 0 ? 0 : 6).accessibilityAddTraits(.isHeader)
+                }
                 HStack(spacing: 8) {
                     Image(systemName: d.online ? "circle.fill" : "circle").font(.system(size: 7))
                         .foregroundStyle(d.online ? .green : .secondary).accessibilityLabel(d.online ? "Online" : "Offline")
                     Text(d.name).lineLimit(1).foregroundStyle(d.online ? .primary : .secondary)
+                    if d.clash {
+                        Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
+                            .help("Unreachable: a device in another tailnet has the same address.")
+                            .accessibilityLabel("Unreachable: a device in another tailnet has the same address")
+                    }
                     Spacer()
                     Menu {
                         Button("Copy \(d.ip)") { client.copy(d.ip) }

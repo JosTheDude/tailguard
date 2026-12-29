@@ -80,7 +80,7 @@ func TestOldConfig(t *testing.T) {
 
 func TestFirewallRules(t *testing.T) {
 	for _, lan := range []bool{true, false} {
-		rules := pfRules(lan)
+		rules := pfRules(lan, []string{"utun8475"})
 		if !strings.HasSuffix(rules, "block return out quick all\n") {
 			t.Error("rules must end by blocking everything")
 		}
@@ -149,7 +149,7 @@ func TestOverall(t *testing.T) {
 func TestRedact(t *testing.T) {
 	in := "8.8.4.4 100.90.1.2 100.64.0.0/10 192.168.1.1 100.100.100.100 host.tail1234.ts.net 2606:4700::1111 fd7a:115c:a1e0::1 fe80::1 a1:b2:c3:d4:e5:f6 128.0.0.0/1 127.0.0.1"
 	want := "<public-ip> <tailnet-ip> 100.64.0.0/10 192.168.1.1 100.100.100.100 <tailnet>.ts.net <ipv6> <ipv6> fe80::1 <mac> 128.0.0.0/1 127.0.0.1"
-	if got := redact(in, ""); got != want {
+	if got := redact(in); got != want {
 		t.Errorf("\n got %s\nwant %s", got, want)
 	}
 	if got := redact("nas.Home.example.com home.example.com example.com", "home.example.com"); got != "<tailnet> <tailnet> example.com" {

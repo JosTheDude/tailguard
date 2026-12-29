@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- You can log in to several tailnets and switch between them from the menu bar panel. One is active at a time. Add and remove them in Settings > Tailscale.
+- You can log in to several tailnets and use them at the same time, or turn each on and off from the menu bar panel. Manage them in Settings > Tailscale.
 - Exit nodes: send public traffic through a device in your tailnet instead of WireGuard. Privacy mode covers it too.
 - Tailnets on a custom server, such as your own Headscale, work too. Diagnostics hide their names, as they do for Tailscale's.
 - Tailguard tells you when a new version is out, in the menu bar panel and in Settings > General. It asks GitHub at most once a day and installs nothing. You can turn it off.

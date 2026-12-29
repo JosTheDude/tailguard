@@ -182,13 +182,26 @@ private struct TailscalePane: View {
         let s = client.status
         Form {
             Section {
-                if s.tailscaleState.isEmpty { // tailscaled keeps the list, so it has to be running
-                    Text("Turn Tailscale on in the menu bar panel to see your tailnets.").foregroundStyle(.secondary)
-                } else if s.accounts.isEmpty {
-                    Text("No tailnets yet. Add one to log in with your browser.").foregroundStyle(.secondary)
+                if s.accounts.isEmpty {
+                    Text(s.tailscaleState.isEmpty ? "No tailnets yet. Turn Tailscale on in the menu bar panel to add one."
+                        : "No tailnets yet. Add one to log in with your browser.").foregroundStyle(.secondary)
                 }
                 ForEach(s.accounts, id: \.id) { a in
-                    ChoiceRow(name: a.title, active: a.id == s.account, verb: "Remove") { client.useAccount(a.id) } delete: { removing = a }
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(a.title).lineLimit(1).truncationMode(.middle)
+                            Text(a.id == s.account ? "Main tailnet · \(a.detail)" : a.detail).font(.callout).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        if a.id != s.account && !a.login.isEmpty {
+                            Button("Make Main") { client.send("account-main", name: a.id) }.controlSize(.small)
+                        }
+                        Toggle(a.title, isOn: Binding(get: { a.on }, set: { client.turnAccount(a.id, on: $0) }))
+                            .toggleStyle(.switch).labelsHidden().controlSize(.small)
+                            .disabled(a.on && s.extras.isEmpty || a.login.isEmpty)
+                        Button { removing = a } label: { Image(systemName: "trash") }
+                            .buttonStyle(.borderless).help("Remove").accessibilityLabel("Remove \(a.title)")
+                    }
                 }
             } header: {
                 HStack {
@@ -201,7 +214,7 @@ private struct TailscalePane: View {
                     .fixedSize().controlSize(.small).disabled(s.tailscaleState.isEmpty)
                 }
             } footer: {
-                if !s.accounts.isEmpty { Text("Click a tailnet to use it. One is active at a time.").foregroundStyle(.secondary) }
+                if !s.accounts.isEmpty { Text("Every tailnet that is on works at the same time. Only the main one can use exit nodes, and it wins if two devices have the same address.").foregroundStyle(.secondary) }
             }
             .disabled(client.helper != .ready)
         }
@@ -209,7 +222,7 @@ private struct TailscalePane: View {
                             presenting: removing) { a in
             Button("Remove", role: .destructive) { client.send("account-delete", name: a.id) }
         } message: { a in
-            Text((a.id == s.account ? "This disconnects you from it. " : "")
+            Text((a.on ? "This disconnects you from it. " : "")
                 + "To use it again, you need to log in. This Mac stays in the tailnet's device list until you delete it in the Tailscale admin console.")
         }
     }

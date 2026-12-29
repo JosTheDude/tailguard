@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -30,6 +31,8 @@ type Config struct {
 	Paused    bool // the app was quit: leave the network alone until it is opened again
 	Active    string
 	Profiles  map[string]*Profile
+	Tailnets  []SavedTailnet
+	Main      string            // the tailnet that has exit nodes and tailscaled's own routes and DNS
 	Endpoints map[string]string // last known server addresses, for when lookups fail
 }
 
@@ -48,7 +51,7 @@ type Status struct {
 	SelfIP         string    `json:"selfIP"`
 	LoginURL       string    `json:"loginURL"`
 	Accounts       []Account `json:"accounts"`
-	Account        string    `json:"account"` // the active one's ID
+	Account        string    `json:"account"` // the main one's ID, which the fields around this describe
 	Devices        []Device  `json:"devices"`
 	ExitNode       string    `json:"exitNode"` // the chosen one's ID, working or not
 	ExitUp         bool      `json:"exitUp"`   // it carries public traffic
@@ -68,27 +71,30 @@ type Status struct {
 }
 
 type Engine struct {
-	mu       sync.Mutex // held for every change, so routes, DNS and pf only ever have one writer
-	cfg      Config
-	tun      *tunnel
-	ts       *tailnet
-	cisco    *cisco // not in Config: session tokens stay in memory
-	kept     *cisco // turned off, but its session is still signed in
-	exit     string // the chosen exit node's ID
-	exitVia  path   // the scoped default route it needs
-	loaded   string // the pf rules in force
-	pfErr    error
-	wgErr    error
-	tsErr    error
-	ciscoErr error
-	failures int
-	network  string // the network last tried, so our own interface changes do not look like new ones
-	timer    *time.Timer
-	publish  func(Status)
+	mu         sync.Mutex // held for every change, so routes, DNS and pf only ever have one writer
+	cfg        Config
+	tun        *tunnel
+	ts         *tailnet                // the main tailnet
+	more       map[string]*tailnet     // the others that are on
+	peerRoutes map[netip.Prefix]string // the routes to their devices, and the interface of each
+	loginID    string                  // the tailnet last asked to log in
+	cisco      *cisco                  // not in Config: session tokens stay in memory
+	kept       *cisco                  // turned off, but its session is still signed in
+	exit       string                  // the chosen exit node's ID
+	exitVia    path                    // the scoped default route it needs
+	loaded     string                  // the pf rules in force
+	pfErr      error
+	wgErr      error
+	tsErr      error
+	ciscoErr   error
+	failures   int
+	network    string // the network last tried, so our own interface changes do not look like new ones
+	timer      *time.Timer
+	publish    func(Status)
 }
 
 func newEngine(publish func(Status)) *Engine {
-	e := &Engine{publish: publish, cfg: Config{Reconnect: true, LAN: true}}
+	e := &Engine{publish: publish, more: map[string]*tailnet{}, peerRoutes: map[netip.Prefix]string{}, cfg: Config{Reconnect: true, LAN: true}}
 	if b, err := os.ReadFile(configPath); err == nil {
 		if err := json.Unmarshal(b, &e.cfg); err != nil {
 			log.Printf("config unreadable, starting fresh: %v", err)
@@ -100,6 +106,7 @@ func newEngine(publish func(Status)) *Engine {
 	if e.cfg.Endpoints == nil {
 		e.cfg.Endpoints = map[string]string{}
 	}
+	e.cfg.fixTailnets()
 	e.timer = time.AfterFunc(time.Hour, e.tick)
 	e.timer.Stop()
 	return e
@@ -122,6 +129,12 @@ func (e *Engine) start() {
 	defer e.mu.Unlock()
 	clearDNS() // left behind if we crashed
 	clearCiscoDNS()
+	for _, id := range e.cfg.extras() {
+		if e.cfg.tailnet(id).Login == "" { // a login nobody finished
+			os.RemoveAll(filepath.Join(stateDir, id))
+			e.cfg.Tailnets = slices.DeleteFunc(e.cfg.Tailnets, func(s SavedTailnet) bool { return s.ID == id })
+		}
+	}
 	for _, ip := range e.cfg.Endpoints {
 		run("/sbin/route", "-n", "delete", "-host", ip)
 	}
@@ -172,14 +185,7 @@ func (e *Engine) apply() {
 		e.disconnect()
 		e.wgErr = nil
 	}
-	if c.Tailscale && !c.Paused {
-		if e.ts == nil {
-			e.startTailscale()
-		}
-	} else if e.ts != nil {
-		e.ts.stop()
-		e.ts = nil
-	}
+	e.applyTailnets()
 	e.routeExit()
 	e.routeCisco()
 	if !privacy {
@@ -190,39 +196,16 @@ func (e *Engine) apply() {
 }
 
 func (e *Engine) guard() {
-	rules := pfRules(e.cfg.LAN)
+	rules := pfRules(e.cfg.LAN, e.extraTuns())
 	if e.loaded == rules && pfCheck() == nil {
 		e.pfErr = nil
 		return
 	}
-	e.pfErr = pfEnable(e.cfg.LAN)
+	e.pfErr = pfEnable(rules)
 	e.loaded = rules
 	if e.pfErr != nil {
 		log.Printf("privacy mode: %v", e.pfErr)
 	}
-}
-
-func (e *Engine) startTailscale() {
-	e.tsErr = nil
-	if o := otherVPN(); o != "" {
-		e.tsErr = fmt.Errorf("another VPN is using %s. Quit it, then reconnect", o)
-		return
-	}
-	var err error
-	e.ts, err = startTailnet(filepath.Join(home, "tailscaled"), filepath.Join(stateDir, "tailscale"), tsSocket, tsTun, e.refresh, func() {
-		time.Sleep(3 * time.Second)
-		e.mu.Lock()
-		defer e.mu.Unlock()
-		if e.ts != nil {
-			select {
-			case <-e.ts.done:
-				e.ts = nil
-				e.apply()
-			default:
-			}
-		}
-	})
-	e.tsErr = err
 }
 
 func (e *Engine) connect() {
@@ -353,10 +336,7 @@ func (e *Engine) reconnect() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.disconnect()
-	if e.ts != nil {
-		e.ts.stop()
-		e.ts = nil
-	}
+	e.stopAllTailnets()
 	e.failures = 0
 	e.apply()
 }
@@ -367,24 +347,28 @@ func (e *Engine) refresh() {
 	if e.cfg.Privacy && !e.cfg.Paused {
 		e.guard()
 	}
+	e.rememberTailnets()
 	e.routeExit()
 	e.routeCisco()
 	e.report()
 }
 
-// withTailnet runs a login or account change, then reports the result.
-func (e *Engine) withTailnet(f func(*tailnet, context.Context) error) error {
+// withTailnet runs a login or an exit node change, then reports the result. An empty ID means the main tailnet.
+func (e *Engine) withTailnet(id string, f func(*tailnet, context.Context) error) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.ts == nil {
-		return errors.New("turn Tailscale on first")
+	id = cmp.Or(id, e.cfg.Main)
+	t := e.running(id)
+	if t == nil {
+		return cmp.Or(e.tsErr, errors.New("turn Tailscale on first"))
 	}
+	e.loginID = id
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	defer e.report()
 	defer e.routeCisco()
 	defer e.routeExit()
-	return f(e.ts, ctx)
+	return f(t, ctx)
 }
 
 // shutdown releases what we own. On a plain restart privacy mode keeps blocking, so there is no gap.
@@ -393,10 +377,7 @@ func (e *Engine) shutdown() {
 	defer e.mu.Unlock()
 	e.stopCisco(false)
 	e.disconnect()
-	if e.ts != nil {
-		e.ts.stop()
-		e.ts = nil
-	}
+	e.stopAllTailnets()
 	e.routeExit()
 	if !e.cfg.Privacy || e.cfg.Paused {
 		pfDisable()
@@ -427,7 +408,10 @@ func (e *Engine) status() Status {
 	if e.ts != nil {
 		s.TailscaleState = "Starting"
 		if st, err := e.ts.status(); err == nil {
-			s.TailscaleState, s.LoginURL, s.Devices = st.BackendState, st.AuthURL, devices(st)
+			s.TailscaleState, s.Devices = st.BackendState, devices(st, c.Main)
+			if e.loginID == "" || e.loginID == c.Main {
+				s.LoginURL = st.AuthURL
+			}
 			s.ExitNode = e.exit
 			s.ExitUp = e.exit != "" && st.BackendState == "Running" && exitRouted() &&
 				slices.ContainsFunc(s.Devices, func(d Device) bool { return d.ID == e.exit && d.Online })
@@ -438,12 +422,47 @@ func (e *Engine) status() Status {
 				s.Tailnet = st.CurrentTailnet.Name
 			}
 		}
-		if active, all, err := e.ts.accounts(); err == nil && len(all) > 0 {
-			s.Account, s.Accounts = active, all
-		}
 	}
+	e.tailnetStatus(&s)
 	s.State = overall(s, c.Reconnect && c.Profiles[c.Active] != nil)
 	return s
+}
+
+// tailnetStatus lists every saved tailnet, and the devices of the ones beside the main one.
+func (e *Engine) tailnetStatus(s *Status) {
+	s.Account = e.cfg.Main
+	taken := map[string]bool{s.SelfIP: true}
+	for _, d := range s.Devices {
+		taken[d.IP] = true
+	}
+	for _, saved := range e.cfg.Tailnets {
+		a := Account{ID: saved.ID, Tailnet: saved.Name, Login: saved.Login, On: saved.On}
+		if saved.ID == e.cfg.Main {
+			a.State, a.IP = s.TailscaleState, s.SelfIP
+		} else if t := e.more[saved.ID]; t != nil {
+			a.State = "Starting"
+			if st, err := t.status(); err == nil {
+				a.State = st.BackendState
+				if len(st.TailscaleIPs) > 0 {
+					a.IP = st.TailscaleIPs[0].String()
+				}
+				if saved.ID == e.loginID {
+					s.LoginURL = st.AuthURL
+				}
+				more := devices(st, saved.ID)
+				for i := range more {
+					more[i].Exit, more[i].Clash = false, taken[more[i].IP]
+				}
+				for _, d := range more {
+					taken[d.IP] = true
+				}
+				s.Devices = append(s.Devices, more...)
+			}
+		}
+		if saved.Login != "" || saved.ID != e.cfg.Main {
+			s.Accounts = append(s.Accounts, a)
+		}
+	}
 }
 
 // overall reduces both tunnels to one word. It only trusts handshakes, tailscaled's own state and a live pf check.
@@ -455,6 +474,8 @@ func overall(s Status, retrying bool) string {
 	case s.WireGuard && !s.WireGuardUp && retrying:
 		return "reconnecting"
 	case s.ExitNode != "" && !s.ExitUp:
+		return "partial"
+	case slices.ContainsFunc(s.Accounts, func(a Account) bool { return s.Tailscale && a.On && a.ID != s.Account && a.State != "Running" }):
 		return "partial"
 	case (s.WireGuardUp || s.ExitUp) && tsUp && (!s.Privacy || s.PrivacyActive):
 		return "connected"
@@ -472,7 +493,10 @@ func (e *Engine) diagnostics() string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	s := e.status()
-	s.Devices, s.Tailnet, s.LoginURL, s.Accounts, s.ExitNode, s.Active, s.Profiles = nil, "", "", nil, "", "", nil
+	for i := range s.Accounts {
+		s.Accounts[i].Tailnet, s.Accounts[i].Login, s.Accounts[i].IP = "", "", ""
+	}
+	s.Devices, s.Tailnet, s.LoginURL, s.SelfIP, s.ExitNode, s.Active, s.Profiles = nil, "", "", "", "", "", nil
 	js, _ := json.MarshalIndent(s, "", "  ")
 	var b strings.Builder
 	fmt.Fprintf(&b, "Tailguard %s\n%s\n", version, js)
@@ -486,13 +510,15 @@ func (e *Engine) diagnostics() string {
 		out, _ := run(c[0], c[1:]...)
 		fmt.Fprintf(&b, "\n$ %s\n%s", strings.Join(c, " "), out)
 	}
-	magic := ""
-	if e.ts != nil {
-		if st, err := e.ts.status(); err == nil && st.CurrentTailnet != nil {
-			magic = st.CurrentTailnet.MagicDNSSuffix
+	magic := []string{}
+	for _, saved := range e.cfg.Tailnets {
+		if t := e.running(saved.ID); t != nil {
+			if st, err := t.status(); err == nil && st.CurrentTailnet != nil && st.CurrentTailnet.MagicDNSSuffix != "" {
+				magic = append(magic, st.CurrentTailnet.MagicDNSSuffix)
+			}
 		}
 	}
-	return redact(b.String(), magic)
+	return redact(b.String(), magic...)
 }
 
 func text(err error) string {

@@ -6,6 +6,8 @@ import (
 	"errors"
 	"io"
 	"log"
+	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/exec"
@@ -23,44 +25,71 @@ import (
 )
 
 type Device struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	Host   string `json:"host"`
-	IP     string `json:"ip"`
-	Online bool   `json:"online"`
-	Exit   bool   `json:"exit"` // can carry public traffic
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Host    string `json:"host"`
+	IP      string `json:"ip"`
+	Online  bool   `json:"online"`
+	Exit    bool   `json:"exit"`    // can carry public traffic
+	Tailnet string `json:"tailnet"` // its Account's ID
+	Clash   bool   `json:"clash"`   // unreachable: a device in another tailnet has the same address
 }
 
-// Account is one saved Tailscale login. Only one is active at a time.
+// Account is one saved Tailscale login.
 type Account struct {
 	ID      string `json:"id"`
 	Tailnet string `json:"tailnet"`
-	Login   string `json:"login"`
+	Login   string `json:"login"` // empty until logged in
+	On      bool   `json:"on"`
+	State   string `json:"state"`
+	IP      string `json:"ip"`
 }
 
 // tailnet supervises the bundled, unmodified tailscaled. It handles its own routes, MagicDNS, ACLs and login.
 type tailnet struct {
+	id     string
+	tun    string
+	extra  bool           // beside the main one: tailguardd does its routes and MagicDNS
+	names  net.PacketConn // where an extra one's MagicDNS answers
 	cmd    *exec.Cmd
 	cancel context.CancelFunc
 	client *local.Client
 	done   chan struct{}
 }
 
-func startTailnet(bin, stateDir, socket, tun string, changed func(), exited func()) (*tailnet, error) {
-	cmd := exec.Command(bin, "--statedir="+stateDir, "--socket="+socket, "--tun="+tun, "--port=0", "--no-logs-no-support")
+func startTailnet(bin, stateDir, socket, tun string, extra bool, changed func(), exited func(*tailnet)) (*tailnet, error) {
+	args := []string{bin, "--statedir=" + stateDir, "--socket=" + socket, "--tun=" + tun, "--port=0", "--no-logs-no-support"}
+	if extra {
+		args = append([]string{"/usr/bin/sandbox-exec", "-p", noDNSProfile}, args...)
+	}
+	cmd := exec.Command(args[0], args[1:]...)
 	cmd.Env = append(os.Environ(), "PATH="+shimDir+":/usr/bin:/bin:/usr/sbin:/sbin")
 	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard // chatty, and full of peer addresses
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	t := &tailnet{cmd: cmd, cancel: cancel, client: &local.Client{Socket: socket, UseSocketOnly: true}, done: make(chan struct{})}
+	t := &tailnet{tun: tun, extra: extra, cmd: cmd, cancel: cancel, client: &local.Client{Socket: socket, UseSocketOnly: true}, done: make(chan struct{})}
+	if extra {
+		var err error
+		if t.names, err = net.ListenPacket("udp4", "127.0.0.1:0"); err != nil {
+			log.Printf("tailnet names: %v", err)
+		} else {
+			go serveNames(t.names, func(ctx context.Context, name, kind string) ([]byte, error) {
+				b, _, err := t.client.QueryDNS(ctx, name, kind)
+				return b, err
+			})
+		}
+	}
 	go func() {
 		err := cmd.Wait()
 		close(t.done)
+		if t.names != nil {
+			t.names.Close()
+		}
 		if ctx.Err() == nil {
 			log.Printf("tailscaled exited: %v", err)
-			exited()
+			exited(t)
 		}
 	}()
 	go t.watch(ctx, changed)
@@ -69,12 +98,13 @@ func startTailnet(bin, stateDir, socket, tun string, changed func(), exited func
 
 // watch blocks on tailscaled's notification bus, so nothing polls while the tailnet is quiet.
 func (t *tailnet) watch(ctx context.Context, changed func()) {
-	started := false
+	started, seen := false, map[netip.Prefix]bool{}
 	for ctx.Err() == nil {
 		w, err := t.client.WatchIPNBus(ctx, ipn.NotifyInitialState|ipn.NotifyPeerChanges)
 		if err == nil {
 			if !started {
-				t.client.EditPrefs(ctx, &ipn.MaskedPrefs{Prefs: ipn.Prefs{WantRunning: true}, WantRunningSet: true})
+				// Only the main tailnet can have an exit node, and an extra one may have been it before
+				t.client.EditPrefs(ctx, &ipn.MaskedPrefs{Prefs: ipn.Prefs{WantRunning: true}, WantRunningSet: true, ExitNodeIDSet: t.extra, ExitNodeIPSet: t.extra})
 				started = true
 			}
 			for {
@@ -82,7 +112,14 @@ func (t *tailnet) watch(ctx context.Context, changed func()) {
 				if err != nil {
 					break
 				}
-				if n.State != nil || n.SelfChange != nil || n.BrowseToURL != nil || n.LoginFinished != nil || n.Prefs != nil || len(n.PeersRemoved) > 0 ||
+				newPeer := false
+				for _, p := range n.PeersChanged {
+					for _, a := range p.Addresses {
+						newPeer = newPeer || t.extra && !seen[a] // it needs a route
+						seen[a] = true
+					}
+				}
+				if newPeer || n.State != nil || n.SelfChange != nil || n.BrowseToURL != nil || n.LoginFinished != nil || n.Prefs != nil || len(n.PeersRemoved) > 0 ||
 					slices.ContainsFunc(n.PeersChanged, func(p *tailcfg.Node) bool { return tsaddr.ContainsExitRoutes(views.SliceOf(p.AllowedIPs)) }) {
 					changed()
 				}
@@ -136,12 +173,8 @@ func controlURL(typed string) (string, error) {
 	return u.Scheme + "://" + u.Host, nil
 }
 
-// addAccount leaves the current login saved and starts a new one.
-func (t *tailnet) addAccount(ctx context.Context, server string) error {
-	control, err := controlURL(server)
-	if err != nil {
-		return err
-	}
+// addAccount starts a new login. control comes from controlURL.
+func (t *tailnet) addAccount(ctx context.Context, control string) error {
 	if err := t.client.SwitchToEmptyProfile(ctx); err != nil {
 		return err
 	}
@@ -155,28 +188,19 @@ func (t *tailnet) addAccount(ctx context.Context, server string) error {
 	return t.login(ctx)
 }
 
-func (t *tailnet) useAccount(ctx context.Context, id string) error {
-	return t.client.SwitchProfile(ctx, ipn.ProfileID(id))
-}
-
-// deleteAccount forgets a login and its keys on this Mac only: the tailnet still lists the device.
-func (t *tailnet) deleteAccount(ctx context.Context, id string) error {
-	return t.client.DeleteProfile(ctx, ipn.ProfileID(id))
-}
-
-// accounts lists the saved logins. The active ID is empty while a new one is being added.
-func (t *tailnet) accounts() (active string, all []Account, err error) {
+// account names the login, or returns nothing before there is one.
+func (t *tailnet) account() (name, login string, err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	current, profiles, err := t.client.ProfileStatus(ctx)
-	for _, p := range profiles {
-		a := Account{ID: string(p.ID), Tailnet: cmp.Or(p.NetworkProfile.DomainName, p.Name), Login: p.Name}
-		if u, err := url.Parse(p.ControlURL); err == nil && !ipn.IsLoginServerSynonym(p.ControlURL) {
-			a.Tailnet = cmp.Or(u.Host, a.Tailnet) // Headscale's own names are often as short as "sam"
-		}
-		all = append(all, a)
+	p, _, err := t.client.ProfileStatus(ctx)
+	if err != nil || p.ID == "" {
+		return "", "", err
 	}
-	return string(current.ID), all, err
+	name = cmp.Or(p.NetworkProfile.DomainName, p.Name)
+	if u, err := url.Parse(p.ControlURL); err == nil && !ipn.IsLoginServerSynonym(p.ControlURL) {
+		name = cmp.Or(u.Host, name) // Headscale's own names are often as short as "sam"
+	}
+	return name, p.Name, nil
 }
 
 func (t *tailnet) status() (*ipnstate.Status, error) {
@@ -185,7 +209,7 @@ func (t *tailnet) status() (*ipnstate.Status, error) {
 	return t.client.Status(ctx)
 }
 
-func devices(st *ipnstate.Status) []Device {
+func devices(st *ipnstate.Status, tailnet string) []Device {
 	out := []Device{}
 	for _, p := range st.Peer {
 		if len(p.TailscaleIPs) == 0 {
@@ -193,7 +217,7 @@ func devices(st *ipnstate.Status) []Device {
 		}
 		host := strings.TrimSuffix(p.DNSName, ".")
 		name, _, _ := strings.Cut(host, ".")
-		out = append(out, Device{ID: string(p.ID), Exit: p.ExitNodeOption, Name: cmp.Or(name, p.HostName), Host: host, IP: p.TailscaleIPs[0].String(), Online: p.Online})
+		out = append(out, Device{ID: string(p.ID), Tailnet: tailnet, Exit: p.ExitNodeOption, Name: cmp.Or(name, p.HostName), Host: host, IP: p.TailscaleIPs[0].String(), Online: p.Online})
 	}
 	slices.SortFunc(out, func(a, b Device) int {
 		if a.Online != b.Online {

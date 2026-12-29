@@ -5,11 +5,23 @@ import OSLog
 struct Device: Codable, Hashable {
     var id = "", name = "", host = "", ip = ""
     var online = false, exit = false
+    var tailnet = "", clash = false
 }
 
 struct Account: Codable, Hashable {
     var id = "", tailnet = "", login = ""
-    var title: String { tailnet == login ? tailnet : "\(tailnet) · \(login)" }
+    var on = false, state = "", ip = ""
+    var name: String { login.isEmpty ? "New tailnet" : tailnet }
+    var title: String { login.isEmpty || tailnet == login ? name : "\(tailnet) · \(login)" }
+    var detail: String {
+        switch state {
+        case "Running": "Connected as \(ip)"
+        case "NeedsLogin": "Needs you to log in"
+        case "NeedsMachineAuth": "An admin needs to approve this Mac"
+        case "": on ? "Not running" : "Off"
+        default: "Starting…"
+        }
+    }
 }
 
 /// Mirrors `Status` in daemon/engine.go.
@@ -25,6 +37,8 @@ struct Status: Codable, Equatable {
     var cisco = false, ciscoUp = false, ciscoIP = "", ciscoError = "", ciscoKept = false, keepCisco = false
     var profiles: [String] = [], active = ""
 
+    /// The tailnets that are on beside the main one.
+    var extras: [Account] { accounts.filter { $0.on && $0.id != account } }
     var exitName: String { devices.first { $0.id == exitNode }?.name ?? "Unavailable" }
     /// What carries public traffic, or nil when that is the normal connection.
     var carrier: String? { exitUp ? exitNode : wireguardUp && fullTunnel ? active : nil }
@@ -177,9 +191,10 @@ private struct OldReply: Decodable {
            updateChecked.map({ Date.now.timeIntervalSince($0) > 86400 }) ?? true { checkUpdate() }
     }
 
-    func login() {
+    /// An empty tailnet means the main one.
+    func login(_ tailnet: String = "") {
         openLogin = true
-        send("login")
+        send("login", name: tailnet)
     }
 
     /// An empty server means Tailscale's own.
@@ -207,9 +222,9 @@ private struct OldReply: Decodable {
         return alert.runModal() == .alertFirstButtonReturn ? field.stringValue.trimmingCharacters(in: .whitespaces) : nil
     }
 
-    func useAccount(_ id: String) {
+    func turnAccount(_ id: String, on: Bool) {
         openLogin = false // an abandoned login must not open the browser later
-        send("account", name: id)
+        send("account", value: on, name: id)
     }
 
     private func loadPresets() {

@@ -4,7 +4,7 @@
 
 <h1 align="center">Tailguard</h1>
 
-<p align="center">Juggling VPNs, Tailscale, and more at the same time? Tailguard runs WireGuard, Tailscale and a Cisco VPN side by side without breaking macOS networking, and lets you switch between saved configs and tailnets.</p>
+<p align="center">Juggling VPNs, Tailscale, and more at the same time? Tailguard runs WireGuard, Tailscale and a Cisco VPN side by side without breaking macOS networking, and lets you switch between saved configs and use several tailnets at once.</p>
 
 <p align="center">
   <a href="#install">Install</a> ·
@@ -61,7 +61,14 @@ Most VPN providers let you download one, for example [Windscribe](https://windsc
 
 ### Several tailnets
 
-Choose **Add Tailnet…** in the panel's **Tailnet** menu to log in to another one, and use the same menu to switch. One is active at a time, and each keeps its own login.
+Choose **Add Tailnet…** in the panel's **Tailnet** menu to log in to another one. It connects beside the first, and the same menu turns each on and off. Devices in all of them work at the same time, by address and by name.
+
+One of them is the main tailnet, which you choose in **Settings → Tailscale**. The others have a few limits:
+
+- Only the main tailnet can use an exit node.
+- If two devices have the same address, only the one in the main tailnet is reachable. The panel marks the other. Its admin can move one to another address.
+- Custom DNS domains set in the admin console only work for the main tailnet. Device names work for all.
+- If two tailnets share the same subnet, whichever connected first gets it.
 
 **Settings → Tailscale** lists them all. Add one there from a custom server, such as your own [Headscale](https://headscale.net), or remove one. Removing only deletes this Mac's login: delete the device in that tailnet's admin console too.
 

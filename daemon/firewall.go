@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -19,7 +20,7 @@ const (
 
 // pfRules fails closed: anything not listed cannot leave the Mac. Everything is stateless because pf states
 // float between interfaces, so a flow allowed on the tunnel could otherwise continue on Wi-Fi after it drops.
-func pfRules(allowLAN bool) string {
+func pfRules(allowLAN bool, extraTuns []string) string {
 	r := []string{
 		"pass quick on lo0 all no state",
 		"pass quick on " + wgTun + " all no state",
@@ -31,6 +32,9 @@ func pfRules(allowLAN bool) string {
 		"pass out quick inet6 proto icmp6 all icmp6-type { 133, 134, 135, 136 } no state",
 		"block return out quick proto { tcp, udp } from any to any port { 53, 853 }", // before LAN: the router's resolver is a leak
 	}
+	for _, tun := range extraTuns {
+		r = slices.Insert(r, 0, "pass quick on "+tun+" all no state")
+	}
 	if allowLAN {
 		r = append(r,
 			"pass out quick inet from any to { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 224.0.0.0/4, 255.255.255.255 } no state",
@@ -41,8 +45,8 @@ func pfRules(allowLAN bool) string {
 
 var pfToken = regexp.MustCompile(`Token : (\d+)`)
 
-func pfEnable(allowLAN bool) error {
-	if _, err := runIn(pfRules(allowLAN), "/sbin/pfctl", "-q", "-a", pfAnchor, "-f", "-"); err != nil {
+func pfEnable(rules string) error {
+	if _, err := runIn(rules, "/sbin/pfctl", "-q", "-a", pfAnchor, "-f", "-"); err != nil {
 		return err
 	}
 	if pfCheck() == nil {

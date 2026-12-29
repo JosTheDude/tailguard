@@ -1,8 +1,6 @@
 package main
 
 import (
-	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -31,18 +29,6 @@ func TestRouteInterface(t *testing.T) {
 	}
 	if got := parseRouteInterface("route: writing to routing socket: not in table\n"); got != "" {
 		t.Error(got)
-	}
-}
-
-func TestSetSearch(t *testing.T) {
-	file := filepath.Join(t.TempDir(), "resolver", "search.tailguard")
-	for _, c := range [][2]string{{"example.ts.net", searchMark + "search example.ts.net\n"}, {"", ""}, {"", ""}, {"bad\nnameserver 192.0.2.1", ""}} {
-		if err := setSearch(file, c[0]); err != nil {
-			t.Fatal(err)
-		}
-		if b, _ := os.ReadFile(file); string(b) != c[1] {
-			t.Errorf("%q: got %q", c[0], b)
-		}
 	}
 }
 

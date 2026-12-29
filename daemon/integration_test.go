@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/hex"
+	"net"
 	"net/http/httptest"
 	"net/netip"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -68,7 +70,7 @@ func TestTailnetLogin(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer os.RemoveAll(dir)
-	ts, err := startTailnet(bin, dir, dir+"/s", "userspace-networking", func() {}, func() {})
+	ts, err := startTailnet(bin, dir, dir+"/s", "userspace-networking", false, func() {}, func(*tailnet) {})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,8 +99,8 @@ func TestTailnetLogin(t *testing.T) {
 	t.Fatal("no login URL")
 }
 
-// Logs the bundled tailscaled in to a stand-in control server twice, then switches back to the first login.
-func TestTailnetSwitch(t *testing.T) {
+// Logs two bundled tailscaleds in to stand-in control servers at once, as a main tailnet and one beside it.
+func TestTailnetPair(t *testing.T) {
 	bin := os.Getenv("TAILSCALED")
 	if bin == "" {
 		t.Skip("TAILSCALED not set")
@@ -108,13 +110,6 @@ func TestTailnetSwitch(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer os.RemoveAll(dir)
-	control := httptest.NewServer(&testcontrol.Server{Logf: func(string, ...any) {}})
-	defer control.Close()
-	ts, err := startTailnet(bin, dir, dir+"/s", "userspace-networking", func() {}, func() {})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { ts.stop() }()
 	ctx := context.Background()
 	wait := func(what string, ok func() bool) {
 		t.Helper()
@@ -125,54 +120,51 @@ func TestTailnetSwitch(t *testing.T) {
 		}
 		t.Fatal("timed out: " + what)
 	}
-	active := func() string { id, _, _ := ts.accounts(); return id }
 	// Not BackendState: it stays at Starting because the stand-in has no relays
-	ip := func() string {
+	ip := func(ts *tailnet) string {
 		if st, err := ts.status(); err == nil && len(st.TailscaleIPs) > 0 {
 			return st.TailscaleIPs[0].String()
 		}
 		return ""
 	}
-	login := func() (string, string) {
+	start := func(name string, extra bool) *tailnet {
 		t.Helper()
-		if err := ts.addAccount(ctx, control.URL); err != nil {
+		ts, err := startTailnet(bin, dir+"/"+name, dir+"/"+name+".s", "userspace-networking", extra, func() {}, func(*tailnet) {})
+		if err != nil {
 			t.Fatal(err)
 		}
-		wait("login", func() bool { return ip() != "" && active() != "" })
-		return active(), ip()
+		wait("start", func() bool { _, err := ts.status(); return err == nil })
+		return ts
+	}
+	var both [2]*tailnet
+	for i, name := range []string{"one", "two"} {
+		control := httptest.NewServer(&testcontrol.Server{Logf: func(string, ...any) {}, MagicDNSDomain: name + ".example.com"})
+		defer control.Close()
+		both[i] = start(name, i == 1)
+		defer func() { both[i].stop() }()
+		if err := both[i].addAccount(ctx, control.URL); err != nil {
+			t.Fatal(err)
+		}
+		wait("login", func() bool { _, login, _ := both[i].account(); return login != "" && ip(both[i]) != "" })
+	}
+	if ip(both[0]) == "" || ip(both[1]) == "" {
+		t.Fatal("the second login ended the first")
 	}
 
-	wait("start", func() bool { st, err := ts.status(); return err == nil && st.BackendState == "NeedsLogin" })
-	first, firstIP := login()
-	second, secondIP := login()
-	if _, all, _ := ts.accounts(); first == second || firstIP == secondIP || len(all) != 2 || all[0].Tailnet == "" || all[0].Login == all[1].Login {
-		t.Fatalf("want two logins, got %v", all)
-	}
-	if err := ts.useAccount(ctx, first); err != nil {
+	// macOS asks the second one's names over UDP
+	st, err := both[1].status()
+	if err != nil {
 		t.Fatal(err)
 	}
-	wait("switch", func() bool { return active() == first && ip() == firstIP })
-	if ts.useAccount(ctx, "nope") == nil {
-		t.Error("switched to an unknown login")
+	r := net.Resolver{PreferGo: true, Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "udp", both[1].names.LocalAddr().String())
+	}}
+	if got, err := r.LookupHost(ctx, st.Self.DNSName); err != nil || !slices.Contains(got, ip(both[1])) {
+		t.Errorf("%s: got %v, %v", st.Self.DNSName, got, err)
 	}
 
-	ts.stop()
-	if ts, err = startTailnet(bin, dir, dir+"/s", "userspace-networking", func() {}, func() {}); err != nil {
-		t.Fatal(err)
-	}
-	wait("restart", func() bool { return active() == first && ip() == firstIP })
-
-	if err := ts.deleteAccount(ctx, second); err != nil {
-		t.Fatal(err)
-	}
-	if id, all, err := ts.accounts(); id != first || len(all) != 1 || err != nil {
-		t.Fatalf("after deleting the other login: active %q, %v, %v", id, all, err)
-	}
-	if err := ts.deleteAccount(ctx, first); err != nil {
-		t.Fatal(err)
-	}
-	if id, all, err := ts.accounts(); id != "" || len(all) != 0 || err != nil {
-		t.Fatalf("after deleting the active login: active %q, %v, %v", id, all, err)
-	}
-	wait("logged out", func() bool { st, err := ts.status(); return err == nil && st.BackendState == "NeedsLogin" })
+	was := ip(both[1])
+	both[1].stop()
+	both[1] = start("two", false) // it becomes the main one
+	wait("restart", func() bool { return ip(both[1]) == was })
 }

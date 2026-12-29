@@ -13,7 +13,7 @@ import SwiftUI
         up.state = "connected"
         up.wireguard = true; up.wireguardUp = true; up.fullTunnel = true
         up.tailscale = true; up.tailscaleState = "Running"; up.tailnet = "example.com"; up.selfIP = "100.101.102.103"
-        up.accounts = [Account(id: "1", tailnet: "example.com", login: "sam@example.com"),
+        up.accounts = [Account(id: "1", tailnet: "example.com", login: "sam@example.com", on: true, state: "Running", ip: "100.101.102.103"),
                        Account(id: "2", tailnet: "sam.much-longer-name@mail.example.org", login: "sam.much-longer-name@mail.example.org")]; up.account = "1"
         up.privacy = true; up.privacyActive = true; up.lan = true; up.reconnect = true
         up.cisco = true; up.ciscoUp = true; up.ciscoIP = "172.19.1.2"
@@ -27,9 +27,12 @@ import SwiftUI
         var fresh = Status()
         fresh.version = Client.bundledVersion; fresh.tailscale = true; fresh.tailscaleState = "NeedsLogin"; fresh.state = "partial"
         var adding = up
-        adding.account = ""; adding.tailscaleState = "NeedsLogin"; adding.state = "partial"
+        adding.accounts.append(Account(id: "3", on: true, state: "NeedsLogin")); adding.state = "partial"
         var second = up
-        second.account = "2"
+        second.accounts[1].on = true; second.accounts[1].state = "Running"; second.accounts[1].ip = "100.70.1.1"
+        second.devices += [Device(id: "x", name: "build-box", host: "build-box.example.org", ip: "100.70.1.2", online: true, tailnet: "2"),
+                           Device(id: "y", name: "printer", host: "printer.example.org", ip: "100.64.1.3", online: true, tailnet: "2", clash: true)]
+        for i in 0..<3 { second.devices[i].tailnet = "1" }
         var exit = up
         exit.wireguard = false; exit.wireguardUp = false; exit.exitNode = "h"; exit.exitUp = true
         let out = CommandLine.arguments[1]
@@ -39,7 +42,7 @@ import SwiftUI
         for (name, status, dark) in [("connected", up, false), ("connected-dark", up, true),
                                                ("blocked", blocked, true), ("first-run", fresh, false), ("devices", up, false),
                                                ("adding-tailnet", adding, false), ("second-tailnet", second, false), ("exit-node", exit, false), ("update", up, false)] {
-            UserDefaults.standard.set(name == "devices", forKey: "showDevices")
+            UserDefaults.standard.set(name == "devices" || name == "second-tailnet", forKey: "showDevices")
             let client = Client()
             client.status = status
             client.helper = .ready

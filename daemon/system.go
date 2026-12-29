@@ -56,7 +56,7 @@ func parseDefaultRoute(table string) (gateway, iface string, err error) {
 func otherVPN() string {
 	ifs, _ := net.Interfaces()
 	for _, i := range ifs {
-		if !strings.HasPrefix(i.Name, "utun") || i.Name == wgTun || i.Name == tsTun || i.Name == ciscoTun {
+		if !strings.HasPrefix(i.Name, "utun") || ourTun(i.Name) {
 			continue
 		}
 		addrs, _ := i.Addrs()
@@ -81,6 +81,14 @@ func addRoute(p netip.Prefix, iface string, mayExist bool) error {
 		return nil
 	}
 	return err
+}
+
+func deleteRoute(p netip.Prefix, iface string) {
+	family := "-inet"
+	if p.Addr().Is6() {
+		family = "-inet6"
+	}
+	run("/sbin/route", "-n", "delete", family, "-net", p.String(), "-interface", iface) // fails if the interface is gone, and the route with it
 }
 
 // setDNS makes the tunnel's resolver the default, or only the one for domains if there are any, without
@@ -138,11 +146,11 @@ var (
 )
 
 // redact strips what identifies a person or network: public addresses, MACs, tailnet addresses and names.
-// magic is the tailnet's own domain, which on Headscale can be anything.
-func redact(s, magic string) string {
+// magic is the tailnets' own domains, which on Headscale can be anything.
+func redact(s string, magic ...string) string {
 	s = reTail.ReplaceAllString(s, "<tailnet>.ts.net")
-	if magic != "" {
-		s = regexp.MustCompile(`(?i)\b(?:[a-z0-9-]+\.)*`+regexp.QuoteMeta(magic)+`\b`).ReplaceAllString(s, "<tailnet>")
+	for _, m := range magic {
+		s = regexp.MustCompile(`(?i)\b(?:[a-z0-9-]+\.)*`+regexp.QuoteMeta(m)+`\b`).ReplaceAllString(s, "<tailnet>")
 	}
 	return reIP.ReplaceAllStringFunc(s, func(m string) string {
 		if strings.Count(m, ":") == 5 && !strings.Contains(m, "::") {

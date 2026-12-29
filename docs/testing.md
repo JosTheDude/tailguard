@@ -4,7 +4,7 @@ Tested on an Apple silicon MacBook Pro with macOS 26.7.3.
 
 ## Automated
 
-`go test ./daemon` covers profile parsing, the firewall rules (checked by `pfctl`), status logic, redaction and a real WireGuard handshake over loopback. With `TAILSCALED=build/Tailguard.app/Contents/MacOS/tailscaled` it also takes the bundled `tailscaled` as far as a login link, and logs it in to a stand-in control server twice to switch between the two and remove them. With `OPENCONNECT=` the bundled `openconnect`, it runs a Cisco session against a stand-in server: refused, accepted and logged off. Both need absolute paths.
+`go test ./daemon` covers profile parsing, the firewall rules (checked by `pfctl`), status logic, redaction and a real WireGuard handshake over loopback. With `TAILSCALED=build/Tailguard.app/Contents/MacOS/tailscaled` it also takes the bundled `tailscaled` as far as a login link, and logs two of them in to stand-in control servers at the same time, looks up a name in the second, and makes it the main one. With `OPENCONNECT=` the bundled `openconnect`, it runs a Cisco session against a stand-in server: refused, accepted and logged off. Both need absolute paths.
 
 ## Live, with `sudo scripts/acceptance.sh profile.conf`
 
@@ -57,7 +57,7 @@ These checks ran before anyone had logged in to Tailscale, on a network without 
 
 | Check | Result |
 | --- | --- |
-| The bundled `tailscaled` logs in to a local Headscale 0.29.9 as two users and switches between them, without a real tunnel | Pass |
+| The bundled `tailscaled` logs in to a local Headscale 0.29.9 as two users and switches between them, without a real tunnel | Pass, before tailnets ran at the same time |
 
 ## Exit nodes
 
@@ -87,7 +87,9 @@ One 30-second run with Windscribe up, `tailscaled` waiting for a login and the a
 - [ ] Split-tunnel WireGuard profiles on a real server
 - [ ] IPv6 leaks, on a network that has IPv6
 - [ ] Approved subnet routes
-- [ ] Switching between two real tailnets, including routes and MagicDNS
+- [ ] Two real tailnets at once: SSH by address, short name and full name to a device in each, with privacy mode off and on
+- [ ] Two real tailnets with an exit node on the main one, across sleep and a Wi-Fi change, and making the other one the main
+- [ ] Two tailnets with a shared device address, and with a shared subnet
 - [ ] Headscale with a real tunnel, and in privacy mode while WireGuard is down
 - [ ] The exit node going offline: traffic must stop in privacy mode
 - [ ] Sleep longer than a few minutes

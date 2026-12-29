@@ -7,12 +7,12 @@ import (
 	"net/netip"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
 	"tailscale.com/ipn"
+	"tailscale.com/net/tsaddr"
 	"tailscale.com/tailcfg"
 )
 
@@ -35,7 +35,36 @@ func routeCommands(args []string) (cmds [][]string, halves []netip.Prefix) {
 	return [][]string{args}, nil
 }
 
+// skipRoute reports whether to leave a route to tailguardd. Every tailnet asks for the whole Tailscale range and the same
+// DNS address, which only the main one can have. The others get a route per device from routeTailnets.
+func skipRoute(args []string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	tun := args[len(args)-1]
+	i := slices.IndexFunc(args, func(a string) bool { return strings.Contains(a, "/") })
+	if i < 0 || !ourTun(tun) {
+		return false
+	}
+	p, err := netip.ParsePrefix(args[i])
+	if err != nil {
+		return false
+	}
+	if tun != tsTun && (p.Bits() == 0 || tsaddr.CGNATRange().Contains(p.Addr()) || tsaddr.TailscaleULARange().Contains(p.Addr())) {
+		return true
+	}
+	// Two tailnets can offer the same subnet. The first one keeps it, so the other must not delete it.
+	if slices.Contains(args, "delete") && p.Bits() > 0 {
+		holder := routeInterface(p)
+		return holder != tun && ourTun(holder)
+	}
+	return false
+}
+
 func routeShim(args []string) error {
+	if skipRoute(args) {
+		return nil
+	}
 	cmds, halves := routeCommands(args)
 	for i, c := range cmds {
 		if halves != nil && slices.Contains(args, "delete") && routeInterface(halves[i]) != tsTun {
@@ -99,7 +128,7 @@ func (e *Engine) useExit(t *tailnet, ctx context.Context, id string) error {
 		if err != nil {
 			return err
 		}
-		if !slices.ContainsFunc(devices(st), func(d Device) bool { return d.ID == id && d.Exit && d.Online }) {
+		if !slices.ContainsFunc(devices(st, t.id), func(d Device) bool { return d.ID == id && d.Exit && d.Online }) {
 			return errors.New("that exit node is offline or no longer offered")
 		}
 		if e.wireGuardFull() {
@@ -138,15 +167,7 @@ func (e *Engine) routeExit() {
 			e.exit = ""
 		}
 	}
-	suffix := ""
-	if e.exit != "" {
-		if st, err := e.ts.status(); err == nil && st.CurrentTailnet != nil && st.CurrentTailnet.MagicDNSEnabled {
-			suffix = st.CurrentTailnet.MagicDNSSuffix
-		}
-	}
-	if err := setSearch(searchFile, suffix); err != nil {
-		log.Printf("exit node: %v", err)
-	}
+	e.routeTailnets()
 	// tailscaled's sockets are bound to the physical interface, where the halves would hide the default route.
 	// An open WireGuard tunnel already keeps this route, and deletes it when it closes.
 	via := path{}
@@ -167,22 +188,4 @@ func (e *Engine) routeExit() {
 			e.exitVia = path{} // try again on the next change
 		}
 	}
-}
-
-// Not resolverMark: the exit node's file has to outlive a Cisco session.
-const searchFile, searchMark = resolverDir + "/search.tailguard", "# Added by Tailguard for the exit node\n"
-
-// setSearch keeps short device names working. With an exit node tailscaled replaces its /etc/resolver files with a
-// default resolver, and macOS ignores the search domain it sets there. An empty domain removes the file.
-func setSearch(file, domain string) error {
-	if !domainName.MatchString(domain) {
-		if err := os.Remove(file); !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-		return nil
-	}
-	if err := os.MkdirAll(filepath.Dir(file), 0755); err != nil {
-		return err
-	}
-	return os.WriteFile(file, []byte(searchMark+"search "+domain+"\n"), 0644)
 }
