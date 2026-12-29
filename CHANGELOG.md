@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 - 2026-12-28
 
 - WireGuard now works with any provider or your own server, not just Windscribe, including configs that only cover some networks.
 - Added Cisco VPNs (AnyConnect) with web sign-in, alongside the other two. List your own servers as presets, and optionally keep a login in the Keychain.

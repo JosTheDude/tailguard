@@ -87,6 +87,16 @@ Presets are kept in `~/Library/Application Support/Tailguard/presets.json`. The 
 > [!NOTE]
 > Only one real server has been tried so far. Not supported: servers that check your device with Cisco's software, groups that send all your traffic through the server, sign-in without a web page, custom ports and IPv6. Tailguard says so instead of connecting.
 
+## Updating
+
+```sh
+brew upgrade --cask JosTheDude/tap/tailguard
+```
+
+If you downloaded the zip, replace the app with the new one. Then quit and reopen Tailguard, and choose **Update Helper…** when it offers to. Your profiles, settings and Tailscale login are kept. The tunnels drop for a moment while the helper restarts.
+
+Coming from 0.1? Settings now has its own window, which you open with **Settings…** in the menu bar panel. [CHANGELOG.md](CHANGELOG.md) lists what else is new.
+
 ## Status
 
 | Icon says | Meaning |
@@ -100,6 +110,8 @@ Presets are kept in `~/Library/Application Support/Tailguard/presets.json`. The 
 Tailguard never calls you connected because a process is running. It checks the WireGuard handshake, asks `tailscaled`, and in privacy mode asks the kernel whether the block is in force.
 
 ## Settings
+
+The Settings window has these, plus your WireGuard profiles, Cisco presets and the helper.
 
 | Setting | Default | What it does |
 | --- | --- | --- |
