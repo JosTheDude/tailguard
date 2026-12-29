@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0 - unreleased
+## 0.3.0 - 2026-12-29
 
 - Cisco can stay signed in when you turn it off, so turning it back on skips the sign-in and any second step. It is off by default, in Settings > Cisco.
 - Fixed the Settings window sliding up under its title bar whenever it had an error to show, which also hid the error.
