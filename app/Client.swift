@@ -243,9 +243,12 @@ private struct OldReply: Decodable {
         objectWillChange.send() // the Keychain is not observed
     }
 
-    func typeServer() {
-        guard let text = ask("Cisco VPN server", "The address you would type into Cisco Secure Client.", example: "vpn.example.edu") else { return }
-        guard let typed = CiscoServer(typed: text) else { return error = "Type a server name such as vpn.example.edu. Custom ports are not supported." }
+    func typeServer(_ kind: VPNKind) {
+        guard let text = ask("\(kind.title) server", "The address you would type into \(kind == .cisco ? "Cisco Secure Client" : kind == .fortinet ? "FortiClient" : "GlobalProtect").",
+                             example: "vpn.example.edu") else { return }
+        guard let typed = CiscoServer(typed: text, type: kind) else {
+            return error = "Type a server name such as vpn.example.edu.\(kind == .cisco ? " Custom ports are not supported." : "")"
+        }
         useServer(typed)
     }
 
@@ -255,7 +258,12 @@ private struct OldReply: Decodable {
         Task {
             defer { busy = false }
             do {
-                let found = try await Cisco.groups(wanted)
+                var found = wanted
+                switch wanted.kind {
+                case .cisco: found = try await Cisco.groups(wanted)
+                case .globalprotect: _ = try await GlobalProtect.find(wanted.host)
+                case .fortinet: break // has no page that would tell it apart
+                }
                 logOutCisco()
                 server = found
             } catch { self.error = error.localizedDescription }
@@ -286,14 +294,90 @@ private struct OldReply: Decodable {
         Task {
             defer { signingIn = false; signIn = nil }
             do {
-                let challenge = try await Cisco.challenge(server)
-                let window = CiscoWindow(challenge, site: loginSite)
-                signIn = window
-                guard let token = await window.token() else { return }
-                send("cisco", name: server.host, config: try await Cisco.session(challenge, token: token))
-                try window.offerToSave()
+                guard let session = try await session(server) else { return }
+                send("cisco", key: server.kind.rawValue, name: session.host, config: session.token)
+                try signIn?.offerToSave()
             } catch { self.error = error.localizedDescription }
         }
+    }
+
+    /// Nil when the user cancels.
+    private func session(_ server: CiscoServer) async throws -> VPNSession? {
+        switch server.kind {
+        case .cisco:
+            guard let challenge = try await Cisco.challenge(server) else { return try await passwordSession(server) }
+            guard let answer = try await web(WebSignIn(host: server.host, start: challenge.login, cookie: challenge.cookie, final: challenge.final)) else { return nil }
+            return VPNSession(host: server.host, token: try await Cisco.session(challenge, token: answer.token))
+        case .globalprotect:
+            let (page, gateway) = try await GlobalProtect.find(server.host)
+            guard let page else { return try await passwordSession(server) }
+            guard let answer = try await web(page) else { return nil }
+            return try await Openconnect.session(Openconnect.arguments(server, user: answer.user, field: answer.field, gateway: gateway), secret: answer.token) {
+                // The gateway behind the portal can want its own sign-in, usually already done as far as the login page knows
+                guard $1.hasPrefix(answer.field) else { return try self.answer($0, $1) }
+                guard let host = $0.matches(of: #/POST https:\/\/([^\/\s]+)\/ssl-vpn\//#).last?.1, let page = try await GlobalProtect.page(String(host), gateway: true)
+                else { throw CiscoError("The gateway did not offer a sign-in page.") }
+                guard let second = try await self.web(page) else { return nil }
+                guard second.field == answer.field else { throw CiscoError("The gateway wants a different sign-in than its portal, which Tailguard does not support.") }
+                return second.token
+            }
+        case .fortinet:
+            return try await passwordSession(server) {
+                try await self.web(Fortinet.page(server)).map { VPNSession(host: server.host, token: "SVPNCOOKIE=\($0.token)") }
+            }
+        }
+    }
+
+    private func web(_ page: WebSignIn) async throws -> WebSignIn.Answer? {
+        let window = CiscoWindow(page, site: loginSite)
+        signIn = window
+        return try await window.answer()
+    }
+
+    /// `web` is there for servers that cannot say whether they sign in on a web page, so the user picks.
+    private func passwordSession(_ server: CiscoServer, web: (() async throws -> VPNSession?)? = nil) async throws -> VPNSession? {
+        let alert = NSAlert()
+        let user = NSTextField(frame: NSRect(x: 0, y: 32, width: 260, height: 24)), password = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        (user.placeholderString, password.placeholderString) = ("Username", "Password")
+        user.nextKeyView = password
+        let fields = NSView(frame: NSRect(x: 0, y: 0, width: 260, height: 56))
+        [user, password].forEach(fields.addSubview)
+        alert.messageText = "Sign in to \(server.host)"
+        alert.informativeText = "Your password goes to this server and is not saved."
+        alert.accessoryView = fields
+        alert.window.initialFirstResponder = user
+        alert.addButton(withTitle: "Sign In")
+        alert.addButton(withTitle: "Cancel")
+        if web != nil { alert.addButton(withTitle: "Use Web Page (SSO)…") }
+        NSApp.activate(ignoringOtherApps: true)
+        switch alert.runModal() {
+        case .alertFirstButtonReturn:
+            return try await Openconnect.session(Openconnect.arguments(server, user: user.stringValue, field: nil), secret: password.stringValue) { try self.answer($0, $1) }
+        case .alertThirdButtonReturn: return try await web?()
+        default: return nil
+        }
+    }
+
+    /// Passes on what the server asks during a sign-in: a one-time code, the password again, or which gateway to use.
+    private func answer(_ log: String, _ prompt: String) throws -> String? {
+        let alert = NSAlert(), field: NSControl
+        if let choices = prompt.firstMatch(of: #/\[(.+)\]:$/#)?.1.split(separator: "|"), choices.count > 1 {
+            let menu = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 260, height: 26))
+            menu.addItems(withTitles: choices.map(String.init))
+            alert.messageText = "Choose a gateway"
+            field = menu
+        } else {
+            alert.messageText = prompt.trimmingCharacters(in: CharacterSet(charactersIn: ": "))
+            field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        }
+        alert.informativeText = Openconnect.message(log)
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        alert.addButton(withTitle: "Continue")
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+        return (field as? NSPopUpButton)?.titleOfSelectedItem ?? field.stringValue
     }
 
     /// Quitting puts the network back first. If the helper is gone there is nothing to wait for.

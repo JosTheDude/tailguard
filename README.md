@@ -4,7 +4,7 @@
 
 <h1 align="center">Tailguard</h1>
 
-<p align="center">Use WireGuard, Tailscale and your work or school VPN at the same time, from one menu bar app.</p>
+<p align="center">Use WireGuard, Tailscale and a Cisco, GlobalProtect or Fortinet VPN at the same time, from one menu bar app.</p>
 
 <p align="center">
   <a href="#install">Install</a> ·
@@ -24,7 +24,7 @@ VPN apps usually fight each other: turn one on and another stops working. Tailgu
 
 - **Browse privately.** Your internet traffic goes through any WireGuard VPN, or through one of your own Tailscale devices.
 - **Reach your devices.** Everything on your Tailscale network (your tailnet) keeps working, by name and by address.
-- **Get into work or school.** Only traffic for that network goes through its Cisco VPN.
+- **Reach private networks.** At work, school or anywhere else, only traffic for that network goes through its VPN: Cisco, or GlobalProtect and Fortinet in beta.
 - **Stay covered.** Turn on privacy mode, and if your VPN drops, your internet traffic is blocked instead of leaking.
 
 ## Install
@@ -42,7 +42,7 @@ Then open Tailguard and:
 3. Turn on what you use:
    - **WireGuard:** choose **Import Profile…** and pick the `.conf` file from your VPN provider.
    - **Tailscale:** choose **Log In…**.
-   - **Cisco:** pick or type your server, then sign in.
+   - **Special** (Cisco, Fortinet, etc.): pick or type your server, then sign in.
 
 <details>
 <summary><b>Install without Homebrew</b></summary>
@@ -117,21 +117,27 @@ Removing a tailnet only deletes this Mac's login. Delete the device in that tail
 
 *New in 0.4, now in beta.*
 
-### Cisco VPNs
+### Special (Cisco, Fortinet, etc.)
 
-Tailguard works with Cisco Secure Client (AnyConnect) servers that sign you in on a web page.
+One of these can be on at a time, next to WireGuard and Tailscale. Choose its type under **Other Server**:
 
-- **Skip signing in again.** Turn on **Settings → Cisco → Stay signed in when turned off**, and turning Cisco back on needs no sign-in for as long as the server allows. **Log Out**, switching server or group, and quitting all end it.
-- **Save your servers.** Add them by name in **Settings → Cisco**.
+- **Cisco** Secure Client (AnyConnect).
+- **GlobalProtect** (Palo Alto), in beta.
+- **Fortinet** SSL VPN, in beta. Fortinet's IPsec VPNs don't work. If your sign-in is on a web page, choose **Use Web Page (SSO)…** when asked for a password.
+
+You sign in on the server's web page, or with a password and any code it asks for.
+
+- **Skip signing in again.** Turn on **Settings → Special → Stay signed in when turned off**, and turning it back on needs no sign-in for as long as the server allows. **Log Out**, switching server or group, and quitting all end it.
+- **Save your servers.** Add them by name in **Settings → Special**.
 - **Save your login.** Give a saved server its **login site**, the site your sign-in page is on. Tailguard then offers to keep your name and password in your Keychain and fill them in, leaving only a second step such as Duo. It works on pages that ask for both together.
 
 > [!NOTE]
-> Only one real server has been tried so far. Tailguard can't connect to servers that check your device with Cisco's software, send all your traffic through the VPN, sign in without a web page, or use custom ports or IPv6. It tells you when that is the reason.
+> Only one real server has been tried so far, a Cisco one with web sign-in. GlobalProtect, Fortinet and Cisco passwords have only been tested against stand-in servers. Tailguard can't connect to VPNs that carry all your traffic or need IPv6, Cisco servers with a custom port, or Cisco servers that check your device. GlobalProtect servers that check your device may connect but limit what you can reach.
 
 <details>
 <summary><b>Share saved servers with others</b></summary>
 
-They are kept in `~/Library/Application Support/Tailguard/presets.json`. It holds no passwords, so you can share it or edit it by hand. Only `name` and `host` are required.
+They are kept in `~/Library/Application Support/Tailguard/presets.json`. It holds no passwords, so you can share it or edit it by hand. Only `name` and `host` are required. For the other types, add `"type": "globalprotect"` or `"type": "fortinet"`. The `group` is then the gateway or the realm.
 
 ```json
 [
@@ -148,7 +154,7 @@ They are kept in `~/Library/Application Support/Tailguard/presets.json`. It hold
 
 ### Privacy mode
 
-Turn it on in **Settings**. Whenever neither WireGuard nor an exit node is working, your internet traffic is blocked. Your tailnet, Cisco VPN and, unless you turn it off, your local network stay reachable.
+Turn it on in **Settings**. Whenever neither WireGuard nor an exit node is working, your internet traffic is blocked. Your tailnet, other VPN and, unless you turn it off, your local network stay reachable.
 
 Hotel and café sign-in pages can't load in privacy mode. Turn it off, sign in, and turn it back on.
 
@@ -174,7 +180,7 @@ Tailguard checks that each connection really works before it says so.
 | Open at login | Off | Starts Tailguard with your Mac |
 | Check for updates automatically | On | Asks GitHub for the newest version, at most once a day |
 | Use several tailnets at once (beta) | Off | Stays connected to more than one tailnet |
-| Stay signed in when turned off | Off | Turns Cisco back on without a new sign-in |
+| Stay signed in when turned off | Off | Turns the other VPN back on without a new sign-in |
 
 **Quit** turns everything off and puts your network back. If the app crashes, your connections and the block stay up.
 
@@ -190,19 +196,19 @@ Without Homebrew, download the new zip and replace the app. Either way, quit and
 
 ## How it works
 
-The app you see is only the controls. A small helper runs in the background, starts each connection, and tells macOS which traffic goes where: your devices' addresses to Tailscale, work or school addresses to Cisco, and the rest to WireGuard or your exit node.
+The app you see is only the controls. A small helper runs in the background, starts each connection, and tells macOS which traffic goes where: your devices' addresses to Tailscale, private network addresses to their VPN, and the rest to WireGuard or your exit node.
 
-Tailscale and Cisco connections use the open source [Tailscale](https://github.com/tailscale/tailscale) and [openconnect](https://www.infradead.org/openconnect/) programs, unmodified, and WireGuard uses its official [Go version](https://git.zx2c4.com/wireguard-go/about/). Your saved network settings are never changed.
+Tailscale, Cisco, GlobalProtect and Fortinet connections use the open source [Tailscale](https://github.com/tailscale/tailscale) and [openconnect](https://www.infradead.org/openconnect/) programs, unmodified, and WireGuard uses its official [Go version](https://git.zx2c4.com/wireguard-go/about/). Your saved network settings are never changed.
 
 [docs/architecture.md](docs/architecture.md) has the technical details.
 
 ## Uninstall
 
-1. If you saved a Cisco login, forget it with the key button in **Settings → Cisco**.
+1. If you saved a VPN login, forget it with the key button in **Settings → Special**.
 2. Choose **Settings → Helper → Uninstall…**. This removes the helper, your WireGuard profiles and this Mac's tailnet logins.
 3. Delete the app, and delete this Mac in each tailnet's admin console ([Tailscale's](https://login.tailscale.com/admin/machines)).
 
-Your saved Cisco servers stay in `~/Library/Application Support/Tailguard`.
+Your saved VPN servers stay in `~/Library/Application Support/Tailguard`.
 
 If you're stuck without a network, run this in Terminal to do step 2:
 
@@ -214,4 +220,4 @@ sudo "/Library/Application Support/Tailguard/tailguardd" uninstall
 
 [MIT](LICENSE). Built apps include the licences of everything they bundle.
 
-Tailguard is an independent project. It is not affiliated with or endorsed by Tailscale Inc., Windscribe Limited or Cisco Systems, whose names are used only to say what it works with.
+Tailguard is an independent project. It is not affiliated with or endorsed by Tailscale Inc., Windscribe Limited, Cisco Systems, Palo Alto Networks or Fortinet, whose names are used only to say what it works with.

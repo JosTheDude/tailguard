@@ -134,9 +134,9 @@ func (e *Engine) do(r Request) error {
 		return e.deleteTailnet(r.Name)
 	case "exit": // name is a device's ID, or empty for none
 		return e.withTailnet("", func(t *tailnet, ctx context.Context) error { return e.useExit(t, ctx, r.Name) })
-	case "cisco": // name is the server and config the session token from the sign-in window, or empty to disconnect
+	case "cisco": // key is the kind of VPN, name the server and config the session token from the sign-in window, or empty to disconnect
 		if r.Config != "" {
-			return e.startCisco(r.Name, r.Config)
+			return e.startCisco(r.Key, r.Name, r.Config)
 		}
 		e.mu.Lock()
 		defer e.mu.Unlock()

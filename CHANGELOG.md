@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Cisco is now part of **Special**, in the menu bar panel and in Settings. Your server, presets and saved logins carry over.
+- Beta: GlobalProtect and Fortinet SSL VPNs, with a password, one-time codes or web sign-in. Only tested against stand-in servers so far.
+- Cisco servers without web sign-in now work, with a password and any code they ask for.
+
 ## 0.4.0-beta.1 - 2026-12-29
 
 - You can log in to several tailnets and switch between them from the menu bar panel. Manage them in Settings > Tailscale.

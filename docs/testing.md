@@ -44,7 +44,7 @@ These checks ran before anyone had logged in to Tailscale, on a network without 
 | Both reconnect by themselves after a reboot | Pass |
 | Quitting removes the tunnels, routes and MagicDNS resolver files, and reopening reconnects both | Pass |
 
-## Cisco
+## Special (Cisco, Fortinet, etc.)
 
 | Check | Result |
 | --- | --- |
@@ -52,6 +52,9 @@ These checks ran before anyone had logged in to Tailscale, on a network without 
 | A group the server no longer has, and a server that is not Cisco, give a clear error | Pass |
 | It refuses a bad token, both at sign-in and in the bundled `openconnect` | Pass |
 | A real sign-in connects, reaches internal hosts and leaves other traffic alone | Pass, on an earlier build with Homebrew's openconnect |
+| Signing in to openconnect's own fake GlobalProtect and Fortinet servers: password, one-time code, choice of gateway and web page | Pass |
+| Signing in to a fake Cisco server with a password and a code | Pass |
+| GlobalProtect and Fortinet connect, stay signed in, resume and log off, without a real tunnel (`go test`) | Pass |
 
 ## Headscale
 
@@ -83,7 +86,8 @@ One 30-second run with Windscribe up, `tailscaled` waiting for a login and the a
 - [ ] The whole live list above on the current version
 - [ ] All three tunnels on at once, and Cisco in privacy mode
 - [ ] Cisco across sleep, a Wi-Fi change and a dropped WireGuard tunnel
-- [ ] Any other Cisco server
+- [ ] Any other Cisco server, or one with a password
+- [ ] Any real GlobalProtect or Fortinet server
 - [ ] Split-tunnel WireGuard profiles on a real server
 - [ ] IPv6 leaks, on a network that has IPv6
 - [ ] Approved subnet routes
