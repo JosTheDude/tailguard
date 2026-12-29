@@ -408,9 +408,49 @@ struct Footer: View {
         HStack {
             Button("Settings…") { client.openSettings(client.pane) }
             Spacer()
+            Credit().font(.caption)
+            Spacer()
             Button("Quit") { client.quit() }.keyboardShortcut("q")
         }
         .controlSize(.small)
+    }
+}
+
+struct Credit: View {
+    var body: some View {
+        Link(destination: URL(string: "https://barnav.pizza")!) {
+            HStack(spacing: 5) {
+                // Tilted, or it looks like the Wi-Fi symbol
+                PizzaSlice().fill(style: FillStyle(eoFill: true)).frame(width: 12, height: 14)
+                    .rotationEffect(.degrees(30)).accessibilityHidden(true)
+                Text("Made by barnav.pizza")
+            }
+            .foregroundStyle(.secondary)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// SF Symbols has no pizza. Fill with the even-odd rule, which cuts out the pepperoni.
+struct PizzaSlice: Shape {
+    func path(in r: CGRect) -> Path {
+        func at(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: r.minX + x * r.width, y: r.minY + y * r.height) }
+        var p = Path()
+        // Crust
+        p.move(to: at(0.13, 0.22))
+        p.addQuadCurve(to: at(0.87, 0.22), control: at(0.5, 0.02))
+        p = p.strokedPath(StrokeStyle(lineWidth: r.width * 0.2, lineCap: .round))
+        // Slice, a little below the crust
+        p.move(to: at(0.1, 0.4))
+        p.addQuadCurve(to: at(0.9, 0.4), control: at(0.5, 0.2))
+        p.addLine(to: at(0.56, 0.96))
+        p.addQuadCurve(to: at(0.44, 0.96), control: at(0.5, 1.04))
+        p.closeSubpath()
+        for (x, y, d) in [(0.36, 0.48, 0.2), (0.64, 0.52, 0.2), (0.48, 0.74, 0.17)] {
+            let c = at(x, y), d = d * r.width
+            p.addEllipse(in: CGRect(x: c.x - d / 2, y: c.y - d / 2, width: d, height: d))
+        }
+        return p
     }
 }
 

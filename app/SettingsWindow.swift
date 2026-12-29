@@ -114,6 +114,7 @@ private struct GeneralPane: View {
                 }
                 .accessibilityLabel("Check for updates automatically")
             }
+            Section {} footer: { Credit().font(.callout).frame(maxWidth: .infinity) }
         }
     }
 }
