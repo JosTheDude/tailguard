@@ -238,16 +238,19 @@ struct SavedLogin: Equatable {
         guard let site, let typed, typed != saved else { return }
         let alert = NSAlert()
         alert.messageText = "Save your login for \(site)?"
-        alert.informativeText = "Tailguard will keep it in your Keychain and sign in for you, leaving only any second step to you. The key button in Settings > Cisco removes it."
+        alert.informativeText = "Tailguard will keep it in your Keychain and sign in for you, leaving only any second step to you. The key button in Settings > Special removes it."
         alert.addButton(withTitle: "Save")
         alert.addButton(withTitle: "Not Now")
         NSApp.activate(ignoringOtherApps: true)
         if alert.runModal() == .alertFirstButtonReturn { try typed.save(site) }
     }
 
+    func close() { window.close() }
+
     /// Returns nil when the window is closed.
     func answer() async throws -> WebSignIn.Answer? {
         for old in await answers() { await web.configuration.websiteDataStore.httpCookieStore.deleteCookie(old) }
+        try Task.checkCancellation()
         return try await withCheckedThrowingContinuation {
             result = $0
             if let start = page.start { web.load(URLRequest(url: start)) }

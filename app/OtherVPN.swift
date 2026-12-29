@@ -107,7 +107,7 @@ enum Fortinet {
     }
 
     /// `answer` gets everything printed so far and the question at its end, such as a request for a one-time code.
-    /// Returns nil when it does, because the user cancelled.
+    /// Returns nil when it does, because the user cancelled, and when its task is cancelled.
     static func session(_ arguments: [String], secret: String, program: URL = program,
                         answer: @escaping (_ log: String, _ prompt: String) async throws -> String?) async throws -> VPNSession? {
         let process = Process(), input = Pipe(), output = Pipe(), errors = Pipe()
@@ -126,21 +126,25 @@ enum Fortinet {
         try process.run()
         var data = Data(), log = "", failure: Error?, cancelled = false, asking: Task<Void, Never>?
         do { try write(secret) } catch { failure = error; process.terminate() }
-        for await chunk in chunks {
-            asking?.cancel()
-            data.append(chunk)
-            log = String(decoding: data, as: UTF8.self)
-            guard !log.hasSuffix("\n") else { continue }
-            asking = Task {
-                // Questions have no mark of their own: they are lines that stay unfinished
-                try? await Task.sleep(for: .milliseconds(300))
-                guard !Task.isCancelled, process.isRunning else { return }
-                do {
-                    if let text = try await answer(log, log.split(separator: "\n").last.map(String.init) ?? "") { try write(text) }
-                    else { cancelled = true; process.terminate() }
-                } catch { failure = error; process.terminate() }
+        // Cancelling has to end the program itself: it waits for a silent server for ever
+        await withTaskCancellationHandler {
+            for await chunk in chunks {
+                asking?.cancel()
+                data.append(chunk)
+                log = String(decoding: data, as: UTF8.self)
+                guard !log.hasSuffix("\n") else { continue }
+                asking = Task {
+                    // Questions have no mark of their own: they are lines that stay unfinished
+                    try? await Task.sleep(for: .milliseconds(300))
+                    guard !Task.isCancelled, process.isRunning else { return }
+                    do {
+                        if let text = try await answer(log, log.split(separator: "\n").last.map(String.init) ?? "") { try write(text) }
+                        else { cancelled = true; process.terminate() }
+                    } catch { failure = error; process.terminate() }
+                }
             }
-        }
+        } onCancel: { process.terminate() }
+        if Task.isCancelled { cancelled = true; asking?.cancel() }
         await asking?.value
         process.waitUntilExit()
         if cancelled { return nil }
