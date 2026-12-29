@@ -2,9 +2,9 @@
   <img src="docs/icon.png" width="128" alt="Tailguard app icon">
 </p>
 
-<h1 align="center">Tailguard - The MacOS Multi-VPN Router</h1>
+<h1 align="center">Tailguard - The macOS Multi-VPN Router</h1>
 
-<p align="center">Connect to WireGuard, Tailscale and a Cisco, GlobalProtect or Fortinet VPNs at the same time, from one low-usage menu bar app.</p>
+<p align="center">Connect to WireGuard, Tailscale and a Cisco, GlobalProtect or Fortinet VPN at the same time, from one low-usage menu bar app.</p>
 <p align="center">Deal with multiple tailnets? Tailguard lets you manage and connect to all of them <i>at the same time!</i></p>
 
 <p align="center">
@@ -25,7 +25,7 @@ VPN apps fight each other. Turn one on and another stops working. For people who
 
 - **Browse privately.** Your internet traffic goes through any WireGuard VPN, or through one of your own Tailscale devices.
 - **Reach your devices.** Everything on your Tailscale network (your tailnet) keeps working, by name and by address.
-- **Reach work & school networks.** At work, school or anywhere else, only traffic for that network goes through its VPN: Cisco, or GlobalProtect and Fortinet router setups.
+- **Reach work & school networks.** At work, school or anywhere else, only traffic for that network goes through its VPN: Cisco, or GlobalProtect and Fortinet (both in beta).
 - **Stay covered.** Turn on privacy mode, and if your VPN drops, your internet traffic is blocked instead of leaking.
 - **Free & open source.** Built by Barnav, so you can inspect the code, fork, or request whatever you need.
 
@@ -36,6 +36,8 @@ You need a Mac with Apple silicon and macOS 14 or later.
 ```sh
 brew install --cask JosTheDude/tap/tailguard
 ```
+
+Several tailnets, exit nodes, GlobalProtect and Fortinet are only in the beta for now. To get them, install `JosTheDude/tap/tailguard@beta` instead.
 
 Then open Tailguard and:
 
