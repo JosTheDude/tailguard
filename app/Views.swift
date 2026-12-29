@@ -174,6 +174,9 @@ struct WireGuardSection: View {
                 }
                 .font(.callout)
             }
+            if !s.wireguard && s.fullTunnel && !s.exitNode.isEmpty {
+                Text("Turning this on turns off the exit node.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
             if s.wireguardUp && s.fullTunnel { Fact(label: "Public IP", value: client.publicIP ?? "Checking…") }
             if s.wireguard && !s.wireguardError.isEmpty {
                 Text(s.wireguardError.sentence).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
