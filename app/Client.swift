@@ -354,7 +354,7 @@ private struct OldReply: Decodable {
     func uninstallHelper() {
         let alert = NSAlert()
         alert.messageText = "Uninstall the helper?"
-        alert.informativeText = "This deletes your imported WireGuard profiles and logs this Mac out of Tailscale. To update the helper, use Update Helper… instead."
+        alert.informativeText = "This deletes your imported WireGuard profiles and logs this Mac out of every tailnet. To update the helper, use Update Helper… instead."
         alert.alertStyle = .warning
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Uninstall").hasDestructiveAction = true

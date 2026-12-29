@@ -369,7 +369,7 @@ private struct HelperPane: View {
                 } else {
                     row(ready ? "Version \(client.status.version)" : "Not responding", "It manages routes, DNS and the firewall.",
                         ready ? "Update…" : "Reinstall…") { client.updateHelper() }
-                    row("Uninstall", "Deletes your WireGuard profiles and logs this Mac out of Tailscale.", "Uninstall…", role: .destructive) { client.uninstallHelper() }
+                    row("Uninstall", "Deletes your WireGuard profiles and logs this Mac out of every tailnet.", "Uninstall…", role: .destructive) { client.uninstallHelper() }
                 }
             }
             .disabled(client.busy)

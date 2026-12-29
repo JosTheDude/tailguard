@@ -55,13 +55,19 @@ Then:
 2. Click the shield in the menu bar and choose **Install Helper…**.
 3. Set up the ones you use:
    - **WireGuard:** choose **Import Profile…** and pick a `.conf` file. Import more to switch between them.
-   - **Tailscale:** turn it on and choose **Log In…**. This Mac joins your tailnet as a new device. To use another one too, choose **Add Tailnet…** in the tailnet menu, then switch there. One is active at a time. Add or remove them in **Settings → Tailscale**, which is also where you add one from a custom server, such as your own [Headscale](https://headscale.net).
+   - **Tailscale:** turn it on and choose **Log In…**. This Mac joins your tailnet as a new device.
    - **Cisco:** pick or type your server, then turn it on and sign in.
 4. If you want it, turn on **Privacy mode** in Settings.
 
 ### WireGuard configs
 
 Most VPN providers let you download one, for example [Windscribe](https://windscribe.com/getconfig/wireguard). A config that covers all addresses (`AllowedIPs = 0.0.0.0/0`) carries your public traffic. One that lists only some networks carries just those, and can't be used with privacy mode. Tailguard needs exactly one `[Peer]`, an IPv4 server and an IPv4 address.
+
+### Several tailnets
+
+Choose **Add Tailnet…** in the panel's **Tailnet** menu to log in to another one, and use the same menu to switch. One is active at a time, and each keeps its own login.
+
+**Settings → Tailscale** lists them all. Add one there from a custom server, such as your own [Headscale](https://headscale.net), or remove one. Removing only deletes this Mac's login: delete the device in that tailnet's admin console too.
 
 ### Cisco VPNs
 
@@ -97,7 +103,7 @@ When a new version is out, the menu bar panel says so. Tailguard never downloads
 brew upgrade --cask JosTheDude/tap/tailguard
 ```
 
-If you downloaded the zip, replace the app with the new one. Then quit and reopen Tailguard, and choose **Update Helper…** when it offers to. Your profiles, settings and Tailscale login are kept. The tunnels drop for a moment while the helper restarts.
+If you downloaded the zip, replace the app with the new one. Then quit and reopen Tailguard, and choose **Update Helper…** when it offers to. Your profiles, settings and tailnets are kept. The tunnels drop for a moment while the helper restarts.
 
 Coming from 0.1? Settings now has its own window, which you open with **Settings…** in the menu bar panel. [CHANGELOG.md](CHANGELOG.md) lists what else is new.
 
@@ -151,7 +157,7 @@ flowchart LR
 
 ## Uninstall
 
-Choose **Settings → Helper → Uninstall…**, then delete the app. That removes the helper, saved profiles and this Mac's Tailscale keys. If you saved a Cisco login, forget it with the key button in **Settings → Cisco** first. Your presets stay in `~/Library/Application Support/Tailguard`. Remove the device from your [Tailscale admin console](https://login.tailscale.com/admin/machines) too.
+Choose **Settings → Helper → Uninstall…**, then delete the app. That removes the helper, saved profiles and this Mac's keys for every tailnet. If you saved a Cisco login, forget it with the key button in **Settings → Cisco** first. Your presets stay in `~/Library/Application Support/Tailguard`. Delete the device in each tailnet's admin console too ([Tailscale's](https://login.tailscale.com/admin/machines)).
 
 If you're stuck without a network, this does the same from Terminal:
 

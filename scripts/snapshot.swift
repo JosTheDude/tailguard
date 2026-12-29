@@ -46,11 +46,13 @@ import SwiftUI
             var server = CiscoServer(host: "vpn.example.edu", group: "Students")
             server.groups = ["Staff", "Students"]
             client.server = name == "first-run" ? nil : server
-            let view = NSHostingView(rootView: Popover(client: client).background(Color(nsColor: .windowBackgroundColor)))
+            let view = NSHostingView(rootView: Popover(client: client).background(Color(nsColor: .windowBackgroundColor))
+                .clipShape(.rect(cornerRadius: 14)))
             view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             view.frame.size = view.fittingSize
             let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
             window.appearance = view.appearance
+            window.isOpaque = false; window.backgroundColor = .clear
             window.contentView = view
             RunLoop.main.run(until: .now + 0.4)
             client.status = status; client.helper = .ready; client.publicIP = "203.0.113.24"
