@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -137,6 +138,15 @@ func (e *Engine) routeExit() {
 			e.exit = ""
 		}
 	}
+	suffix := ""
+	if e.exit != "" {
+		if st, err := e.ts.status(); err == nil && st.CurrentTailnet != nil && st.CurrentTailnet.MagicDNSEnabled {
+			suffix = st.CurrentTailnet.MagicDNSSuffix
+		}
+	}
+	if err := setSearch(searchFile, suffix); err != nil {
+		log.Printf("exit node: %v", err)
+	}
 	// tailscaled's sockets are bound to the physical interface, where the halves would hide the default route.
 	// An open WireGuard tunnel already keeps this route, and deletes it when it closes.
 	via := path{}
@@ -157,4 +167,22 @@ func (e *Engine) routeExit() {
 			e.exitVia = path{} // try again on the next change
 		}
 	}
+}
+
+// Not resolverMark: the exit node's file has to outlive a Cisco session.
+const searchFile, searchMark = resolverDir + "/search.tailguard", "# Added by Tailguard for the exit node\n"
+
+// setSearch keeps short device names working. With an exit node tailscaled replaces its /etc/resolver files with a
+// default resolver, and macOS ignores the search domain it sets there. An empty domain removes the file.
+func setSearch(file, domain string) error {
+	if !domainName.MatchString(domain) {
+		if err := os.Remove(file); !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(file), 0755); err != nil {
+		return err
+	}
+	return os.WriteFile(file, []byte(searchMark+"search "+domain+"\n"), 0644)
 }

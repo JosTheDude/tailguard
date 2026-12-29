@@ -39,7 +39,7 @@ The app and daemon exchange one JSON object per line over `/var/run/tailguard/ta
 
 ## DNS
 
-A full-tunnel profile's resolver is published to the SystemConfiguration dynamic store as the default resolver. It is gone after a reboot and never touches saved settings. `tailscaled` adds `/etc/resolver` entries for tailnet names, which take priority. A partial profile's resolver is only used for the domains in its `DNS` line.
+A full-tunnel profile's resolver is published to the SystemConfiguration dynamic store as the default resolver. It is gone after a reboot and never touches saved settings. `tailscaled` adds `/etc/resolver` entries for tailnet names, which take priority. With an exit node it publishes a default resolver instead, and macOS ignores the search domain that comes with it, so `tailguardd` adds that domain in `/etc/resolver/search.tailguard`. A partial profile's resolver is only used for the domains in its `DNS` line.
 
 The Cisco server's resolvers get `/etc/resolver` entries too, for the domains it sends and its own domain. Each file starts with `# Added by Tailguard`, so only those are removed.
 
