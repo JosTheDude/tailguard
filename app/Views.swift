@@ -139,6 +139,16 @@ struct Row: View {
     }
 }
 
+/// Marks a feature that is new and not fully tested. Goes after its name.
+struct BetaPill: View {
+    var body: some View {
+        Text("Beta").font(.caption2.weight(.semibold)).foregroundStyle(.tint)
+            .padding(.horizontal, 6).padding(.vertical, 2)
+            .background(.tint.opacity(0.15), in: .capsule)
+            .help("New and not fully tested")
+    }
+}
+
 struct Fact: View {
     let label: String, value: String
     var body: some View {

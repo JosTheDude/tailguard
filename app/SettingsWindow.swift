@@ -203,6 +203,14 @@ private struct TailscalePane: View {
                             .buttonStyle(.borderless).help("Remove").accessibilityLabel("Remove \(a.title)")
                     }
                 }
+                Toggle(isOn: Binding(get: { s.severalTailnets }, set: { client.set("severalTailnets", $0) })) {
+                    HStack(spacing: 6) {
+                        Text("Use several tailnets at once")
+                        BetaPill()
+                    }
+                    Text("Turning it off keeps only the main tailnet connected.")
+                }
+                .accessibilityLabel("Use several tailnets at once, beta")
             } header: {
                 HStack {
                     Text("Tailnets")
@@ -218,14 +226,6 @@ private struct TailscalePane: View {
                     Text(s.severalTailnets ? "Every tailnet that is on works at the same time. Only the main one can use exit nodes, and it wins if two devices have the same address."
                         : "One tailnet is on at a time. Turning on another switches to it.").foregroundStyle(.secondary)
                 }
-            }
-            .disabled(client.helper != .ready)
-            Section("Beta") {
-                Toggle(isOn: Binding(get: { s.severalTailnets }, set: { client.set("severalTailnets", $0) })) {
-                    Text("Use several tailnets at once")
-                    Text("New and not fully tested. Turning it off keeps only the main tailnet connected.")
-                }
-                .accessibilityLabel("Use several tailnets at once, beta")
             }
             .disabled(client.helper != .ready)
         }
