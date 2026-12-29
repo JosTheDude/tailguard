@@ -9,6 +9,14 @@ import SwiftUI
         precondition(Client.newer("0.10.0", than: "0.9.1") == "0.10.0")
         precondition(Client.newer("0.3.0", than: "0.3.0") == nil && Client.newer("0.2.9", than: "0.3.0") == nil && Client.newer(nil, than: "0.3.0") == nil)
         precondition(Client.newer("0.4.0", than: "0.4.0-beta.1") == "0.4.0" && Client.newer("0.3.0", than: "0.4.0-beta.1") == nil)
+        precondition(CiscoServer(typed: "https://VPN.example.edu/x", type: .cisco)?.host == "vpn.example.edu" && CiscoServer(typed: "vpn.example.edu:10443") == nil)
+        precondition(CiscoServer(typed: "vpn.example.edu:10443", type: .fortinet)?.host == "vpn.example.edu:10443")
+        let old = try! JSONDecoder().decode(CiscoServer.self, from: Data(#"{"host":"vpn.example.edu","groups":[]}"#.utf8)) // saved before 0.5
+        precondition(old.kind == .cisco)
+        precondition(Fortinet.escape("a b&c\r\n") == "a%20b%26c%0D%0A")
+        let session = Openconnect.parse("COOKIE='authcookie=a'b&user=s'\nHOST='192.0.2.1'\nCONNECT_URL='https://gw.example.edu:443/x'\n")
+        precondition(session?.token == "authcookie=a'b&user=s" && session?.host == "gw.example.edu")
+        precondition(GlobalProtect.answer { GlobalProtect.tag($0, in: "<!-- <saml-username>sam</saml-username><prelogin-cookie>abc=</prelogin-cookie> -->") }?.token == "abc=")
         var up = Status()
         up.version = Client.bundledVersion
         up.state = "connected"
@@ -42,7 +50,7 @@ import SwiftUI
         save(editor, "\(out)/preset-editor.png")
         for (name, status, dark) in [("connected", up, false), ("connected-dark", up, true),
                                                ("blocked", blocked, true), ("first-run", fresh, false), ("devices", up, false),
-                                               ("adding-tailnet", adding, false), ("second-tailnet", second, false), ("exit-node", exit, false), ("update", up, false)] {
+                                               ("adding-tailnet", adding, false), ("second-tailnet", second, false), ("exit-node", exit, false), ("update", up, false), ("fortinet", up, false)] {
             UserDefaults.standard.set(name == "devices" || name == "second-tailnet", forKey: "showDevices")
             let client = Client()
             client.status = status
@@ -51,6 +59,7 @@ import SwiftUI
             client.update = name == "update" ? "9.9.9" : nil
             var server = CiscoServer(host: "vpn.example.edu", group: "Students")
             server.groups = ["Staff", "Students"]
+            if name == "fortinet" { server = CiscoServer(host: "vpn.example.edu:10443", group: nil, type: .fortinet) }
             client.server = name == "first-run" ? nil : server
             let view = NSHostingView(rootView: Popover(client: client).background(Color(nsColor: .windowBackgroundColor))
                 .clipShape(.rect(cornerRadius: 14)))

@@ -2,7 +2,7 @@ import ServiceManagement
 import SwiftUI
 
 enum Pane: String, CaseIterable, Identifiable {
-    case general = "General", wireguard = "WireGuard", tailscale = "Tailscale", cisco = "Cisco", helper = "Helper"
+    case general = "General", wireguard = "WireGuard", tailscale = "Tailscale", cisco = "Special", helper = "Helper"
     var id: Self { self }
     var symbol: String {
         switch self {
@@ -262,7 +262,7 @@ private struct CiscoPane: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(preset.name).lineLimit(1)
-                            Text([preset.host, preset.group].compactMap { $0 }.joined(separator: " · "))
+                            Text([(preset.type ?? .cisco).title, preset.host, preset.group].compactMap { $0 }.joined(separator: " · "))
                                 .font(.callout).foregroundStyle(.secondary).lineLimit(1)
                         }
                         Spacer()
@@ -336,8 +336,11 @@ struct PresetEditor: View {
             Form {
                 Section(isNew ? "New Preset" : "Edit Preset") {
                     TextField("Name", text: $preset.name, prompt: Text("Example University"))
+                    Picker("Type", selection: Binding(get: { preset.type ?? .cisco }, set: { preset.type = $0 == .cisco ? nil : $0 })) {
+                        ForEach(VPNKind.allCases, id: \.self) { Text($0.title + ($0.beta ? " (Beta)" : "")) }
+                    }
                     TextField("Server", text: $preset.host, prompt: Text("vpn.example.edu"))
-                    TextField("Group", text: optional(\.group), prompt: Text("Server's default"))
+                    TextField((preset.type ?? .cisco).groupTitle, text: optional(\.group), prompt: Text("Server's default"))
                 }
                 Section {
                     TextField("Login site", text: optional(\.login), prompt: Text("login.example.edu"))
@@ -362,7 +365,7 @@ struct PresetEditor: View {
             }
             .padding([.horizontal, .bottom], 20)
         }
-        .frame(width: 420, height: 330)
+        .frame(width: 420, height: 370)
     }
 }
 

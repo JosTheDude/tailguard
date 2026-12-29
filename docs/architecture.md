@@ -20,7 +20,7 @@ A Network Extension that carries both tunnels would need an Apple-granted entitl
 | `Tailguard.app` | You | Shows status and sends requests. Has no privileges |
 | `tailguardd` | root, launchd | Only writer of routes, DNS and pf. Runs WireGuard in-process |
 | `tailscaled` | root, child of `tailguardd` | Upstream Tailscale, built with unused features left out |
-| `openconnect` | root, child of `tailguardd` | Upstream openconnect, built with only OpenSSL. Moves packets for the Cisco tunnel |
+| `openconnect` | root, child of `tailguardd` | Upstream openconnect, built with only OpenSSL. Moves packets for the other VPN tunnel. The app also runs it, as the user, to sign in |
 
 The app and daemon exchange one JSON object per line over `/var/run/tailguard/tailguardd.sock`, which only the installing user can open. `daemon/server.go` is the whole interface.
 
@@ -32,7 +32,7 @@ The app and daemon exchange one JSON object per line over `/var/run/tailguard/ta
 - `tailscaled` adds tailnet and approved subnet routes on `utun8472`. They are longer prefixes, so they beat the halves above.
 - An exit node: the same four halves, on `utun8472`. Only one of WireGuard and an exit node ever has them.
 - With a profile that covers everything, IPv6 always enters the tunnel. If the profile has no IPv6 it is dropped there, not sent around it.
-- Cisco: the networks the server sends, on `utun8473`. The VPN server itself is reached through WireGuard or the exit node when one carries public traffic, so the session has the same address as the sign-in, and over the physical network otherwise.
+- Special (Cisco, Fortinet, etc.): the networks the server sends, on `utun8473`. The VPN server itself is reached through WireGuard or the exit node when one carries public traffic, so the session has the same address as the sign-in, and over the physical network otherwise.
 - Some providers, Windscribe included, also hand out `100.64.0.0/10` addresses. `tailscaled` notices and adds one route per peer instead of the whole range.
 
 `tailscaled` runs `route` itself, and on macOS asks for an exit node as a literal default route. The Mac's own default already has that slot, so adding a second fails and deleting it could remove the Mac's. So `tailscaled` gets a `PATH` where `route` is `tailguardd`, which swaps in the halves and never deletes ones that WireGuard holds.
@@ -53,13 +53,23 @@ Making another tailnet the main one restarts both.
 
 A full-tunnel profile's resolver is published to the SystemConfiguration dynamic store as the default resolver. It is gone after a reboot and never touches saved settings. `tailscaled` adds `/etc/resolver` entries for tailnet names, which take priority. With an exit node it publishes a default resolver instead, and macOS ignores the search domain that comes with it, so `tailguardd` adds that domain in `/etc/resolver/search.tailguard`. The same file lists the domains of the other tailnets, so short names work in all of them, the main one first. A partial profile's resolver is only used for the domains in its `DNS` line.
 
-The Cisco server's resolvers get `/etc/resolver` entries too, for the domains it sends and its own domain. Each file starts with `# Added by Tailguard`, so only those are removed.
+The other VPN server's resolvers get `/etc/resolver` entries too, for the domains it sends and its own domain. Each file starts with `# Added by Tailguard`, so only those are removed.
 
 A VPN server's own name has to be looked up before the tunnel exists. `tailguardd` asks 1.1.1.1, then 9.9.9.9, directly, and falls back to the last address that worked. That one lookup is visible to your network.
 
-## Cisco
+## Special (Cisco, Fortinet, etc.)
 
-The app signs in, the daemon connects. The app talks to the server the way Cisco Secure Client does, shows its login page in a web view, and trades the cookie that page sets for a session token. The daemon passes that token to `openconnect` on standard input.
+Cisco, GlobalProtect and Fortinet share one tunnel, one code path in the daemon and `openconnect`, which reports every server's settings under Cisco's names. In the code all of it is still called `cisco`, after the first one. Only signing in differs:
+
+| Type | Web page | Password |
+| --- | --- | --- |
+| Cisco | The exchange below | `openconnect --authenticate` |
+| GlobalProtect | `prelogin.esp` names the page. The answer comes back in its headers or in a comment, and `openconnect --authenticate` trades it for a session | `openconnect --authenticate` |
+| Fortinet | `/remote/saml/start`, until the server sets `SVPNCOOKIE` | `openconnect --authenticate` |
+
+`openconnect --authenticate` runs in the app, as the user. Its questions have no marker, so the app treats a line that stays unfinished for 0.3 seconds as one and shows it. A GlobalProtect portal can pass the session on to a gateway with another name, and the daemon connects to that one.
+
+For Cisco, the app signs in and the daemon connects. The app talks to the server the way Cisco Secure Client does, shows its login page in a web view, and trades the cookie that page sets for a session token. The daemon passes that token to `openconnect` on standard input.
 
 `openconnect` normally runs a script that changes routes and DNS. Here the script is `tailguardd cisco-event`, which hands the server's settings back over a pipe, so the daemon stays the only writer. Anything but a split tunnel is refused.
 

@@ -30,7 +30,7 @@ extension Status {
         case "blocked" where wireguardUp && !fullTunnel: return "Privacy mode is blocking public traffic because this profile does not carry it."
         case "reconnecting": return privacyActive ? "Public traffic is blocked until WireGuard is up." : "Public traffic may use your normal connection."
         case "blocked": return "Privacy mode is blocking public traffic because WireGuard is not up."
-        case "partial" where cisco && !wireguard && !tailscale: return "Only the Cisco VPN is on. Public traffic uses your normal connection."
+        case "partial" where cisco && !wireguard && !tailscale: return "WireGuard and Tailscale are off. Public traffic uses your normal connection."
         case "partial" where tailscaleState == "Running" && extras.contains { $0.state != "Running" }: return "Not every tailnet is up. See below."
         case "partial": return wireguardUp ? "WireGuard is up. The tailnet is not." : tailscaleState == "Running"
             ? "The tailnet is up. Public traffic uses your normal connection." : "Something needs your attention below."
@@ -298,9 +298,10 @@ struct CiscoSection: View {
         let s = client.status
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("Cisco")
+                Text("Special")
+                Text("(Cisco, Fortinet, etc.)").font(.callout).foregroundStyle(.secondary)
                 Spacer()
-                Toggle("Cisco", isOn: Binding(get: { s.cisco || client.signingIn }, set: { client.setCisco($0) }))
+                Toggle("Special (Cisco, Fortinet, etc.)", isOn: Binding(get: { s.cisco || client.signingIn }, set: { client.setCisco($0) }))
                     .toggleStyle(.switch).labelsHidden().controlSize(.small)
                     .disabled(client.server == nil)
             }
@@ -311,15 +312,28 @@ struct CiscoSection: View {
                 Menu(client.server?.host ?? "Choose…") {
                     ForEach(client.presets.indices, id: \.self) { i in
                         let preset = client.presets[i]
-                        Button(preset.name) { client.useServer(CiscoServer(host: preset.host, group: preset.group)) }
+                        Button(preset.name) { client.useServer(CiscoServer(host: preset.host, group: preset.group, type: preset.type)) }
                     }
                     if !client.presets.isEmpty { Divider() }
-                    Button("Other Server…") { client.typeServer() }
+                    Menu("Other Server") {
+                        ForEach(VPNKind.allCases, id: \.self) { kind in
+                            Button("\(kind.title)\(kind.beta ? " (Beta)" : "")…") { client.typeServer(kind) }
+                        }
+                    }
                     Button("Manage Presets…") { client.openSettings(.cisco) }
                 }
                 .fixedSize()
             }
             .font(.callout)
+            if let kind = client.server?.kind {
+                HStack(spacing: 6) {
+                    Text("Type").foregroundStyle(.secondary)
+                    Spacer()
+                    if kind.beta { BetaPill() }
+                    Text(kind.title)
+                }
+                .font(.callout)
+            }
             if !client.presetsError.isEmpty {
                 Text(client.presetsError).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }

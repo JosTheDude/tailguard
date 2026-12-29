@@ -33,10 +33,15 @@ type path struct {
 	gw, iface string  // otherwise the physical network
 }
 
+// The kinds of other VPN, as openconnect names them. An app from before 0.5 sends none and means Cisco.
+var vpnKinds = map[string]string{"cisco": "anyconnect", "": "anyconnect", "globalprotect": "gp", "fortinet": "fortinet"}
+
 // cisco supervises openconnect, which only moves packets: the daemon sets the interface, routes and DNS.
+// It runs every kind of VPN that is not WireGuard or Tailscale. Cisco was the first, and openconnect passes on all their settings under Cisco's names.
 type cisco struct {
 	cmd      *exec.Cmd
-	host     string
+	proto    string
+	host     string // with its port, if that is not 443
 	endpoint netip.Addr
 	token    string
 	via      path
@@ -46,13 +51,13 @@ type cisco struct {
 }
 
 // startOpenconnect runs openconnect. event gets the settings the server sent, and exited gets the last thing openconnect said.
-func startOpenconnect(bin, script, token string, args []string, event func(*cisco, map[string]string), exited func(*cisco, string)) (*cisco, error) {
+func startOpenconnect(bin, script, proto, token string, args []string, event func(*cisco, map[string]string), exited func(*cisco, string)) (*cisco, error) {
 	r, w, err := os.Pipe()
 	if err != nil {
 		return nil, err
 	}
 	args = append([]string{
-		"--protocol=anyconnect", "--non-inter", "--cookie-on-stdin", "--no-system-trust",
+		"--protocol=" + proto, "--non-inter", "--cookie-on-stdin", "--no-system-trust",
 		"--reconnect-timeout=3600", "--interface=" + ciscoTun, "--script='" + script + "' cisco-event"}, args...)
 	cmd := exec.Command(bin, args...)
 	var stderr bytes.Buffer // short: errors only, progress goes to stdout
@@ -157,7 +162,7 @@ func parseCisco(host string, env map[string]string) (n ciscoNet, err error) {
 			return n, errors.New("the server sent a bad route")
 		}
 		if p.Bits() < 8 {
-			return n, errors.New("this group sends all of your traffic through the server, which Tailguard does not allow")
+			return n, errors.New("the VPN wants to carry all of your traffic, which Tailguard does not allow")
 		}
 		if p.Overlaps(cgnat) {
 			log.Printf("cisco: skipped %s, it belongs to the tailnet", p)
@@ -166,8 +171,8 @@ func parseCisco(host string, env map[string]string) (n ciscoNet, err error) {
 		n.routes = append(n.routes, p.Masked())
 	}
 	if len(n.routes) == 0 {
-		return n, errors.New("this group sends all of your traffic through the server, which Tailguard does not allow. " +
-			"Try another group")
+		return n, errors.New("the VPN wants to carry all of your traffic, which Tailguard does not allow. " +
+			"If it has another group, try that")
 	}
 	return n, nil
 }
@@ -218,7 +223,15 @@ func clearCiscoDNS() {
 
 // startCisco connects with a session token from the app's sign-in window. The token is never written to disk, so a
 // session that ends stays ended until the user signs in again.
-func (e *Engine) startCisco(host, token string) error {
+func (e *Engine) startCisco(kind, server, token string) error {
+	proto, ok := vpnKinds[kind]
+	if !ok {
+		return errors.New("unknown kind of VPN")
+	}
+	host, port, hasPort := strings.Cut(server, ":")
+	if _, err := intIn(port, 1, 65535); hasPort && err != nil {
+		return errors.New("that is not a port")
+	}
 	if !domainName.MatchString(host) || !strings.Contains(host, ".") {
 		return errors.New("that is not a server name")
 	}
@@ -233,7 +246,7 @@ func (e *Engine) startCisco(host, token string) error {
 	if err != nil {
 		return err
 	}
-	return e.openCisco(host, ip, token)
+	return e.openCisco(proto, server, ip, token)
 }
 
 // resumeCisco turns a kept session back on. If the server has ended it, openconnect exits and the user signs in again.
@@ -253,11 +266,11 @@ func (e *Engine) resumeCisco() error {
 	}
 	k := e.kept
 	e.kept, e.ciscoErr = nil, nil
-	return e.openCisco(k.host, k.endpoint, k.token)
+	return e.openCisco(k.proto, k.host, k.endpoint, k.token)
 }
 
-func (e *Engine) openCisco(host string, ip netip.Addr, token string) error {
-	c, err := runOpenconnect(host, ip, token, e.ciscoChanged,
+func (e *Engine) openCisco(proto, host string, ip netip.Addr, token string) error {
+	c, err := runOpenconnect(proto, host, ip, token, e.ciscoChanged,
 		func(c *cisco, last string) {
 			e.mu.Lock()
 			defer e.mu.Unlock()
@@ -272,15 +285,16 @@ func (e *Engine) openCisco(host string, ip netip.Addr, token string) error {
 	if err != nil {
 		return err
 	}
-	c.host, c.endpoint, c.token = host, ip, token
+	c.proto, c.host, c.endpoint, c.token = proto, host, ip, token
 	e.cisco = c
 	e.routeCisco()
 	return nil
 }
 
-func runOpenconnect(host string, ip netip.Addr, token string, event func(*cisco, map[string]string), exited func(*cisco, string)) (*cisco, error) {
-	return startOpenconnect(filepath.Join(home, "openconnect"), filepath.Join(home, "tailguardd"), token,
-		[]string{"--cafile=/etc/ssl/cert.pem", "--resolve=" + host + ":" + ip.String(), host}, event, exited)
+func runOpenconnect(proto, host string, ip netip.Addr, token string, event func(*cisco, map[string]string), exited func(*cisco, string)) (*cisco, error) {
+	name, _, _ := strings.Cut(host, ":")
+	return startOpenconnect(filepath.Join(home, "openconnect"), filepath.Join(home, "tailguardd"), proto, token,
+		[]string{"--cafile=/etc/ssl/cert.pem", "--resolve=" + name + ":" + ip.String(), host}, event, exited)
 }
 
 func (e *Engine) ciscoChanged(c *cisco, env map[string]string) {
@@ -291,7 +305,7 @@ func (e *Engine) ciscoChanged(c *cisco, env map[string]string) {
 	}
 	switch env["reason"] {
 	case "connect":
-		n, err := parseCisco(c.host, env)
+		n, err := parseCisco(strings.Split(c.host, ":")[0], env)
 		if err == nil {
 			err = n.apply()
 		}
@@ -325,7 +339,7 @@ func (e *Engine) stopCisco(keep bool) {
 	if k := e.kept; k != nil && !keep {
 		e.kept = nil
 		if err := logOff(func(event func(*cisco, map[string]string), exited func(*cisco, string)) (*cisco, error) {
-			return runOpenconnect(k.host, k.endpoint, k.token, event, exited)
+			return runOpenconnect(k.proto, k.host, k.endpoint, k.token, event, exited)
 		}); err != nil {
 			log.Printf("cisco: could not log off, the session stays until the server ends it: %v", err)
 		}
