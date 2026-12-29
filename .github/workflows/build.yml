@@ -46,8 +46,10 @@ jobs:
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" build/*.zip --generate-notes
+        # A tag with a hyphen, such as v0.4.0-beta.1, is a beta: never the latest release, so nobody is offered it as an update.
+        run: gh release create "$GITHUB_REF_NAME" build/*.zip --generate-notes ${{ contains(github.ref_name, '-') && '--prerelease --latest=false' || '' }}
       - name: Update Homebrew cask
+        if: ${{ !contains(github.ref_name, '-') }}
         env:
           TAP_KEY: ${{ secrets.HOMEBREW_TAP_KEY }}
         run: |
