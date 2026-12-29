@@ -88,6 +88,7 @@ One 30-second run with Windscribe up, `tailscaled` waiting for a login and the a
 - [ ] Headscale with a real tunnel, and in privacy mode while WireGuard is down
 - [ ] Exit nodes with a real tunnel: public IP, DNS and IPv6, with privacy mode off and on
 - [ ] Exit node to WireGuard and back, a Wi-Fi change, sleep, and quitting: the Mac's own default route must survive each
+- [ ] Cisco with an exit node: sign in, then choose and clear the exit node while connected
 - [ ] The exit node going offline: traffic must stop in privacy mode
 - [ ] Sleep longer than a few minutes
 - [ ] Captive portals

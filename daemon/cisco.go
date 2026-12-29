@@ -29,6 +29,7 @@ const (
 // path is how the VPN server is reached. A change means its host route must be replaced.
 type path struct {
 	tun       *tunnel // WireGuard, when it is up and carries public traffic
+	exit      bool    // or the exit node, when one is chosen
 	gw, iface string  // otherwise the physical network
 }
 
@@ -352,18 +353,24 @@ func logOff(start func(event func(*cisco, map[string]string), exited func(*cisco
 	}
 }
 
-// routeCisco keeps the VPN server reachable outside its own tunnel: through WireGuard when that carries public
-// traffic, so the session comes from the same address as the sign-in, and otherwise straight over the physical network.
+// ciscoPath is the way public traffic goes, so the session comes from the same address as the sign-in.
+func (e *Engine) ciscoPath() (via path, to []string) {
+	switch {
+	case e.tun != nil && e.tun.full:
+		return path{tun: e.tun}, []string{"-interface", wgTun}
+	case e.exit != "":
+		return path{exit: true}, []string{"-interface", tsTun}
+	}
+	via.gw, via.iface, _ = physicalRoute()
+	return via, []string{via.gw}
+}
+
+// routeCisco keeps the VPN server reachable outside its own tunnel.
 func (e *Engine) routeCisco() {
 	if e.cisco == nil {
 		return
 	}
-	via, to := path{tun: e.tun}, []string{"-interface", wgTun}
-	if e.tun == nil || !e.tun.full {
-		via.tun = nil
-		via.gw, via.iface, _ = physicalRoute()
-		to = []string{via.gw}
-	}
+	via, to := e.ciscoPath()
 	if via == e.cisco.via {
 		return
 	}

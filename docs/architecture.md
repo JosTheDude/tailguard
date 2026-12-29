@@ -32,7 +32,7 @@ The app and daemon exchange one JSON object per line over `/var/run/tailguard/ta
 - `tailscaled` adds tailnet and approved subnet routes on `utun8472`. They are longer prefixes, so they beat the halves above.
 - An exit node: the same four halves, on `utun8472`. Only one of WireGuard and an exit node ever has them.
 - With a profile that covers everything, IPv6 always enters the tunnel. If the profile has no IPv6 it is dropped there, not sent around it.
-- Cisco: the networks the server sends, on `utun8473`. The VPN server itself is reached through WireGuard when that carries public traffic, and over the physical network otherwise.
+- Cisco: the networks the server sends, on `utun8473`. The VPN server itself is reached through WireGuard or the exit node when one carries public traffic, so the session has the same address as the sign-in, and over the physical network otherwise.
 - Some providers, Windscribe included, also hand out `100.64.0.0/10` addresses. `tailscaled` notices and adds one route per peer instead of the whole range.
 
 `tailscaled` runs `route` itself, and on macOS asks for an exit node as a literal default route. The Mac's own default already has that slot, so adding a second fails and deleting it could remove the Mac's. So `tailscaled` gets a `PATH` where `route` is `tailguardd`, which swaps in the halves and never deletes ones that WireGuard holds.

@@ -45,3 +45,22 @@ func TestSetSearch(t *testing.T) {
 		}
 	}
 }
+
+func TestCiscoPath(t *testing.T) {
+	full, partial := &tunnel{full: true}, &tunnel{}
+	for name, c := range map[string]struct {
+		e    *Engine
+		want path
+	}{
+		"WireGuard":                       {&Engine{tun: full}, path{tun: full}},
+		"exit node":                       {&Engine{exit: "n"}, path{exit: true}},
+		"exit node and partial WireGuard": {&Engine{exit: "n", tun: partial}, path{exit: true}},
+	} {
+		if got, _ := c.e.ciscoPath(); got != c.want {
+			t.Errorf("%s: got %+v", name, got)
+		}
+	}
+	if got, _ := (&Engine{tun: partial}).ciscoPath(); got.tun != nil || got.exit {
+		t.Errorf("no carrier: got %+v", got)
+	}
+}

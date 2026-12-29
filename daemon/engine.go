@@ -368,6 +368,7 @@ func (e *Engine) refresh() {
 		e.guard()
 	}
 	e.routeExit()
+	e.routeCisco()
 	e.report()
 }
 
@@ -381,6 +382,7 @@ func (e *Engine) withTailnet(f func(*tailnet, context.Context) error) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	defer e.report()
+	defer e.routeCisco()
 	defer e.routeExit()
 	return f(e.ts, ctx)
 }
