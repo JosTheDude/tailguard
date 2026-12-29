@@ -173,6 +173,8 @@ struct WireGuardSection: View {
 
 struct TailscaleSection: View {
     @ObservedObject var client: Client
+    /// A menu's title does not truncate itself, and a long email address would not fit the panel.
+    private func short(_ s: String) -> String { s.count > 28 ? "\(s.prefix(14))…\(s.suffix(13))" : s }
     @AppStorage("showDevices") private var showDevices = false
     var body: some View {
         let s = client.status
@@ -181,9 +183,26 @@ struct TailscaleSection: View {
             if !s.tailscaleError.isEmpty {
                 Text(s.tailscaleError.sentence).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
+            if !s.accounts.isEmpty {
+                HStack {
+                    Text("Tailnet").foregroundStyle(.secondary)
+                    Spacer()
+                    Menu(short(s.accounts.first { $0.id == s.account }?.tailnet ?? "Choose…")) {
+                        ForEach(s.accounts, id: \.id) { a in
+                            Button(a.title) { client.useAccount(a.id) }
+                        }
+                        Divider()
+                        if !s.account.isEmpty { // otherwise one is being added, and Log In… continues it
+                            Button("Add Tailnet…") { client.addAccount() }
+                        }
+                        Button("Manage Tailnets…") { client.openSettings(.tailscale) }
+                    }
+                    .fixedSize()
+                }
+                .font(.callout)
+            }
             switch s.tailscaleState {
             case "Running":
-                Fact(label: "Tailnet", value: s.tailnet)
                 Fact(label: "This Mac", value: s.selfIP)
                 if !s.devices.isEmpty {
                     Button { showDevices.toggle() } label: {

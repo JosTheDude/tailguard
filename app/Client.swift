@@ -7,12 +7,18 @@ struct Device: Codable, Hashable {
     var online = false
 }
 
+struct Account: Codable, Hashable {
+    var id = "", tailnet = "", login = ""
+    var title: String { tailnet == login ? tailnet : "\(tailnet) · \(login)" }
+}
+
 /// Mirrors `Status` in daemon/engine.go.
 struct Status: Codable, Equatable {
     var version = "", state = "off"
     var wireguard = false, wireguardUp = false, wireguardError = "", fullTunnel = false
     var tailscale = false, tailscaleState = "", tailscaleError = "", tailnet = "", selfIP = "", loginURL = ""
     var devices: [Device] = []
+    var accounts: [Account] = [], account = ""
     var privacy = false, privacyActive = false, privacyError = ""
     var lan = false, reconnect = false
     var cisco = false, ciscoUp = false, ciscoIP = "", ciscoError = "", ciscoKept = false, keepCisco = false
@@ -164,6 +170,16 @@ private struct OldReply: Decodable {
     func login() {
         openLogin = true
         send("login")
+    }
+
+    func addAccount() {
+        openLogin = true
+        send("account-add")
+    }
+
+    func useAccount(_ id: String) {
+        openLogin = false // an abandoned login must not open the browser later
+        send("account", name: id)
     }
 
     private func loadPresets() {

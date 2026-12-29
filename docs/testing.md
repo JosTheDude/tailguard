@@ -4,7 +4,7 @@ Tested on an Apple silicon MacBook Pro with macOS 26.7.3.
 
 ## Automated
 
-`go test ./daemon` covers profile parsing, the firewall rules (checked by `pfctl`), status logic, redaction and a real WireGuard handshake over loopback. With `TAILSCALED=build/Tailguard.app/Contents/MacOS/tailscaled` it also takes the bundled `tailscaled` as far as a login link. With `OPENCONNECT=` the bundled `openconnect`, it runs a Cisco session against a stand-in server: refused, accepted and logged off. Both need absolute paths.
+`go test ./daemon` covers profile parsing, the firewall rules (checked by `pfctl`), status logic, redaction and a real WireGuard handshake over loopback. With `TAILSCALED=build/Tailguard.app/Contents/MacOS/tailscaled` it also takes the bundled `tailscaled` as far as a login link, and logs it in to a stand-in control server twice to switch between the two and remove them. With `OPENCONNECT=` the bundled `openconnect`, it runs a Cisco session against a stand-in server: refused, accepted and logged off. Both need absolute paths.
 
 ## Live, with `sudo scripts/acceptance.sh profile.conf`
 
@@ -72,6 +72,7 @@ One 30-second run with Windscribe up, `tailscaled` waiting for a login and the a
 - [ ] Split-tunnel WireGuard profiles on a real server
 - [ ] IPv6 leaks, on a network that has IPv6
 - [ ] Approved subnet routes
+- [ ] Switching between two real tailnets, including routes and MagicDNS
 - [ ] Sleep longer than a few minutes
 - [ ] Captive portals
 - [ ] CPU on a quiet Mac, and memory and battery against the two official apps

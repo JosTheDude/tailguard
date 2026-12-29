@@ -4,7 +4,7 @@
 
 <h1 align="center">Tailguard</h1>
 
-<p align="center">Juggling VPNs, Tailscale, and more at the same time? Tailguard allows you to run multiple Wireguard, Tailscale, and Cisco configs without breaking MacOS networking!</p>
+<p align="center">Juggling VPNs, Tailscale, and more at the same time? Tailguard runs WireGuard, Tailscale and a Cisco VPN side by side without breaking macOS networking, and lets you switch between saved configs and tailnets.</p>
 
 <p align="center">
   <a href="#install">Install</a> ·
@@ -55,7 +55,7 @@ Then:
 2. Click the shield in the menu bar and choose **Install Helper…**.
 3. Set up the ones you use:
    - **WireGuard:** choose **Import Profile…** and pick a `.conf` file. Import more to switch between them.
-   - **Tailscale:** turn it on and choose **Log In…**. This Mac joins your tailnet as a new device.
+   - **Tailscale:** turn it on and choose **Log In…**. This Mac joins your tailnet as a new device. To use another one too, choose **Add Tailnet…** in the tailnet menu, then switch there. One is active at a time. Remove one in **Settings → Tailscale**.
    - **Cisco:** pick or type your server, then turn it on and sign in.
 4. If you want it, turn on **Privacy mode** in Settings.
 
@@ -113,7 +113,7 @@ Tailguard never calls you connected because a process is running. It checks the 
 
 ## Settings
 
-The Settings window has these, plus your WireGuard profiles, Cisco presets and the helper.
+The Settings window has these, plus your WireGuard profiles, tailnets, Cisco presets and the helper.
 
 | Setting | Default | What it does |
 | --- | --- | --- |

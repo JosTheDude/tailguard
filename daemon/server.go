@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"net"
@@ -122,7 +123,13 @@ func (e *Engine) do(r Request) error {
 		e.reconnect()
 		return nil
 	case "login":
-		return e.login()
+		return e.withTailnet((*tailnet).login)
+	case "account-add":
+		return e.withTailnet((*tailnet).addAccount)
+	case "account": // name is the ID from Status
+		return e.withTailnet(func(t *tailnet, ctx context.Context) error { return t.useAccount(ctx, r.Name) })
+	case "account-delete":
+		return e.withTailnet(func(t *tailnet, ctx context.Context) error { return t.deleteAccount(ctx, r.Name) })
 	case "cisco": // name is the server and config the session token from the sign-in window, or empty to disconnect
 		if r.Config != "" {
 			return e.startCisco(r.Name, r.Config)

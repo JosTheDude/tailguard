@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- You can log in to several tailnets and switch between them from the menu bar panel. One is active at a time. Add and remove them in Settings > Tailscale.
+
 ## 0.3.0 - 2026-12-29
 
 - Cisco can stay signed in when you turn it off, so turning it back on skips the sign-in and any second step. It is off by default, in Settings > Cisco.

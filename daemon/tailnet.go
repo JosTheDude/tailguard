@@ -23,6 +23,13 @@ type Device struct {
 	Online bool   `json:"online"`
 }
 
+// Account is one saved Tailscale login. Only one is active at a time.
+type Account struct {
+	ID      string `json:"id"`
+	Tailnet string `json:"tailnet"`
+	Login   string `json:"login"`
+}
+
 // tailnet supervises the bundled, unmodified tailscaled. It handles its own routes, MagicDNS, ACLs and login.
 type tailnet struct {
 	cmd    *exec.Cmd
@@ -102,6 +109,34 @@ func (t *tailnet) login(ctx context.Context) error {
 		return err
 	}
 	return t.client.StartLoginInteractive(ctx)
+}
+
+// addAccount leaves the current login saved and starts a new one.
+func (t *tailnet) addAccount(ctx context.Context) error {
+	if err := t.client.SwitchToEmptyProfile(ctx); err != nil {
+		return err
+	}
+	return t.login(ctx)
+}
+
+func (t *tailnet) useAccount(ctx context.Context, id string) error {
+	return t.client.SwitchProfile(ctx, ipn.ProfileID(id))
+}
+
+// deleteAccount forgets a login and its keys on this Mac only: the tailnet still lists the device.
+func (t *tailnet) deleteAccount(ctx context.Context, id string) error {
+	return t.client.DeleteProfile(ctx, ipn.ProfileID(id))
+}
+
+// accounts lists the saved logins. The active ID is empty while a new one is being added.
+func (t *tailnet) accounts() (active string, all []Account, err error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	current, profiles, err := t.client.ProfileStatus(ctx)
+	for _, p := range profiles {
+		all = append(all, Account{ID: string(p.ID), Tailnet: cmp.Or(p.NetworkProfile.DomainName, p.Name), Login: p.Name})
+	}
+	return string(current.ID), all, err
 }
 
 func (t *tailnet) status() (*ipnstate.Status, error) {

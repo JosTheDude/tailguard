@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/hex"
+	"net/http/httptest"
 	"net/netip"
 	"os"
 	"strings"
@@ -14,6 +15,8 @@ import (
 	"golang.zx2c4.com/wireguard/conn"
 	"golang.zx2c4.com/wireguard/device"
 	"golang.zx2c4.com/wireguard/tun/tuntest"
+	"tailscale.com/ipn"
+	"tailscale.com/tstest/integration/testcontrol"
 )
 
 // Imports a profile and completes a real handshake with a second WireGuard device over loopback.
@@ -93,4 +96,96 @@ func TestTailnetLogin(t *testing.T) {
 	}
 	ts.stop()
 	t.Fatal("no login URL")
+}
+
+// Logs the bundled tailscaled in to a stand-in control server twice, then switches back to the first login.
+func TestTailnetSwitch(t *testing.T) {
+	bin := os.Getenv("TAILSCALED")
+	if bin == "" {
+		t.Skip("TAILSCALED not set")
+	}
+	dir, err := os.MkdirTemp("/tmp", "tg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	control := httptest.NewServer(&testcontrol.Server{Logf: func(string, ...any) {}})
+	defer control.Close()
+	ts, err := startTailnet(bin, dir, dir+"/s", "userspace-networking", func() {}, func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { ts.stop() }()
+	ctx := context.Background()
+	wait := func(what string, ok func() bool) {
+		t.Helper()
+		for end := time.Now().Add(20 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+			if ok() {
+				return
+			}
+		}
+		t.Fatal("timed out: " + what)
+	}
+	active := func() string { id, _, _ := ts.accounts(); return id }
+	// Not BackendState: it stays at Starting because the stand-in has no relays
+	ip := func() string {
+		if st, err := ts.status(); err == nil && len(st.TailscaleIPs) > 0 {
+			return st.TailscaleIPs[0].String()
+		}
+		return ""
+	}
+	login := func() (string, string) {
+		t.Helper()
+		prefs := ipn.NewPrefs()
+		prefs.ControlURL = control.URL
+		if err := ts.client.Start(ctx, ipn.Options{UpdatePrefs: prefs}); err != nil {
+			t.Fatal(err)
+		}
+		if err := ts.login(ctx); err != nil {
+			t.Fatal(err)
+		}
+		wait("login", func() bool { return ip() != "" && active() != "" })
+		return active(), ip()
+	}
+
+	wait("start", func() bool { st, err := ts.status(); return err == nil && st.BackendState == "NeedsLogin" })
+	first, firstIP := login()
+	// Not addAccount: it would log in to the real control server before the stand-in could be set
+	if err := ts.client.SwitchToEmptyProfile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if id, all, err := ts.accounts(); id != "" || len(all) != 1 || err != nil {
+		t.Fatalf("while adding: active %q, %v, %v", id, all, err)
+	}
+	second, secondIP := login()
+	if _, all, _ := ts.accounts(); first == second || firstIP == secondIP || len(all) != 2 || all[0].Tailnet == "" || all[0].Login == all[1].Login {
+		t.Fatalf("want two logins, got %v", all)
+	}
+	if err := ts.useAccount(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	wait("switch", func() bool { return active() == first && ip() == firstIP })
+	if ts.useAccount(ctx, "nope") == nil {
+		t.Error("switched to an unknown login")
+	}
+
+	ts.stop()
+	if ts, err = startTailnet(bin, dir, dir+"/s", "userspace-networking", func() {}, func() {}); err != nil {
+		t.Fatal(err)
+	}
+	wait("restart", func() bool { return active() == first && ip() == firstIP })
+
+	if err := ts.deleteAccount(ctx, second); err != nil {
+		t.Fatal(err)
+	}
+	if id, all, err := ts.accounts(); id != first || len(all) != 1 || err != nil {
+		t.Fatalf("after deleting the other login: active %q, %v, %v", id, all, err)
+	}
+	if err := ts.deleteAccount(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	if id, all, err := ts.accounts(); id != "" || len(all) != 0 || err != nil {
+		t.Fatalf("after deleting the active login: active %q, %v, %v", id, all, err)
+	}
+	wait("logged out", func() bool { st, err := ts.status(); return err == nil && st.BackendState == "NeedsLogin" })
 }

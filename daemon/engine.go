@@ -35,32 +35,34 @@ type Config struct {
 
 // Status is everything the app may see. It never contains keys.
 type Status struct {
-	Version        string   `json:"version"`
-	State          string   `json:"state"` // off, connected, partial, reconnecting, blocked
-	WireGuard      bool     `json:"wireguard"`
-	WireGuardUp    bool     `json:"wireguardUp"`
-	WireGuardError string   `json:"wireguardError"`
-	FullTunnel     bool     `json:"fullTunnel"` // the active profile carries public traffic
-	Tailscale      bool     `json:"tailscale"`
-	TailscaleState string   `json:"tailscaleState"`
-	TailscaleError string   `json:"tailscaleError"`
-	Tailnet        string   `json:"tailnet"`
-	SelfIP         string   `json:"selfIP"`
-	LoginURL       string   `json:"loginURL"`
-	Devices        []Device `json:"devices"`
-	Privacy        bool     `json:"privacy"`
-	PrivacyActive  bool     `json:"privacyActive"`
-	PrivacyError   string   `json:"privacyError"`
-	LAN            bool     `json:"lan"`
-	Reconnect      bool     `json:"reconnect"`
-	Cisco          bool     `json:"cisco"`
-	CiscoUp        bool     `json:"ciscoUp"`
-	CiscoIP        string   `json:"ciscoIP"`
-	CiscoError     string   `json:"ciscoError"`
-	CiscoKept      bool     `json:"ciscoKept"` // off, but still signed in
-	KeepCisco      bool     `json:"keepCisco"`
-	Profiles       []string `json:"profiles"`
-	Active         string   `json:"active"`
+	Version        string    `json:"version"`
+	State          string    `json:"state"` // off, connected, partial, reconnecting, blocked
+	WireGuard      bool      `json:"wireguard"`
+	WireGuardUp    bool      `json:"wireguardUp"`
+	WireGuardError string    `json:"wireguardError"`
+	FullTunnel     bool      `json:"fullTunnel"` // the active profile carries public traffic
+	Tailscale      bool      `json:"tailscale"`
+	TailscaleState string    `json:"tailscaleState"`
+	TailscaleError string    `json:"tailscaleError"`
+	Tailnet        string    `json:"tailnet"`
+	SelfIP         string    `json:"selfIP"`
+	LoginURL       string    `json:"loginURL"`
+	Accounts       []Account `json:"accounts"`
+	Account        string    `json:"account"` // the active one's ID
+	Devices        []Device  `json:"devices"`
+	Privacy        bool      `json:"privacy"`
+	PrivacyActive  bool      `json:"privacyActive"`
+	PrivacyError   string    `json:"privacyError"`
+	LAN            bool      `json:"lan"`
+	Reconnect      bool      `json:"reconnect"`
+	Cisco          bool      `json:"cisco"`
+	CiscoUp        bool      `json:"ciscoUp"`
+	CiscoIP        string    `json:"ciscoIP"`
+	CiscoError     string    `json:"ciscoError"`
+	CiscoKept      bool      `json:"ciscoKept"` // off, but still signed in
+	KeepCisco      bool      `json:"keepCisco"`
+	Profiles       []string  `json:"profiles"`
+	Active         string    `json:"active"`
 }
 
 type Engine struct {
@@ -360,7 +362,8 @@ func (e *Engine) refresh() {
 	e.report()
 }
 
-func (e *Engine) login() error {
+// withTailnet runs a login or account change, then reports the result.
+func (e *Engine) withTailnet(f func(*tailnet, context.Context) error) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.ts == nil {
@@ -368,7 +371,8 @@ func (e *Engine) login() error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	return e.ts.login(ctx)
+	defer e.report()
+	return f(e.ts, ctx)
 }
 
 // shutdown releases what we own. On a plain restart privacy mode keeps blocking, so there is no gap.
@@ -391,7 +395,7 @@ func (e *Engine) status() Status {
 	c := e.cfg
 	s := Status{
 		Version: version, WireGuard: c.WireGuard, Tailscale: c.Tailscale, Privacy: c.Privacy, LAN: c.LAN,
-		Reconnect: c.Reconnect, Active: c.Active, Profiles: slices.Sorted(maps.Keys(c.Profiles)), Devices: []Device{},
+		Reconnect: c.Reconnect, Active: c.Active, Profiles: slices.Sorted(maps.Keys(c.Profiles)), Devices: []Device{}, Accounts: []Account{},
 		WireGuardError: text(e.wgErr), TailscaleError: text(e.tsErr), PrivacyError: text(e.pfErr),
 		Cisco: e.cisco != nil, CiscoError: text(e.ciscoErr), CiscoKept: e.kept != nil, KeepCisco: c.KeepCisco,
 		PrivacyActive: c.Privacy && !c.Paused && e.loaded != "" && e.pfErr == nil,
@@ -416,6 +420,9 @@ func (e *Engine) status() Status {
 			if st.CurrentTailnet != nil {
 				s.Tailnet = st.CurrentTailnet.Name
 			}
+		}
+		if active, all, err := e.ts.accounts(); err == nil && len(all) > 0 {
+			s.Account, s.Accounts = active, all
 		}
 	}
 	s.State = overall(s, c.Reconnect && c.Profiles[c.Active] != nil)
@@ -446,7 +453,7 @@ func (e *Engine) diagnostics() string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	s := e.status()
-	s.Devices, s.Tailnet, s.LoginURL, s.Active, s.Profiles = nil, "", "", "", nil
+	s.Devices, s.Tailnet, s.LoginURL, s.Accounts, s.Active, s.Profiles = nil, "", "", nil, "", nil
 	js, _ := json.MarshalIndent(s, "", "  ")
 	var b strings.Builder
 	fmt.Fprintf(&b, "Tailguard %s\n%s\n", version, js)

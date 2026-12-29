@@ -11,6 +11,8 @@ import SwiftUI
         up.state = "connected"
         up.wireguard = true; up.wireguardUp = true; up.fullTunnel = true
         up.tailscale = true; up.tailscaleState = "Running"; up.tailnet = "example.com"; up.selfIP = "100.101.102.103"
+        up.accounts = [Account(id: "1", tailnet: "example.com", login: "sam@example.com"),
+                       Account(id: "2", tailnet: "sam.much-longer-name@mail.example.org", login: "sam.much-longer-name@mail.example.org")]; up.account = "1"
         up.privacy = true; up.privacyActive = true; up.lan = true; up.reconnect = true
         up.cisco = true; up.ciscoUp = true; up.ciscoIP = "172.19.1.2"
         up.profiles = ["New York", "Toronto"]; up.active = "New York"
@@ -22,12 +24,17 @@ import SwiftUI
         blocked.cisco = false; blocked.ciscoUp = false
         var fresh = Status()
         fresh.version = Client.bundledVersion; fresh.tailscale = true; fresh.tailscaleState = "NeedsLogin"; fresh.state = "partial"
+        var adding = up
+        adding.account = ""; adding.tailscaleState = "NeedsLogin"; adding.state = "partial"
+        var second = up
+        second.account = "2"
         let out = CommandLine.arguments[1]
         let editor = NSHostingView(rootView: PresetEditor(preset: CiscoPreset(name: "Example University", host: "vpn.example.edu", group: "Students", login: "login.example.edu"), isNew: false) { _ in }.background(Color(nsColor: .windowBackgroundColor)))
         editor.frame.size = editor.fittingSize
         save(editor, "\(out)/preset-editor.png")
         for (name, status, dark) in [("connected", up, false), ("connected-dark", up, true),
-                                               ("blocked", blocked, true), ("first-run", fresh, false), ("devices", up, false)] {
+                                               ("blocked", blocked, true), ("first-run", fresh, false), ("devices", up, false),
+                                               ("adding-tailnet", adding, false), ("second-tailnet", second, false)] {
             UserDefaults.standard.set(name == "devices", forKey: "showDevices")
             let client = Client()
             client.status = status

@@ -2,12 +2,13 @@ import ServiceManagement
 import SwiftUI
 
 enum Pane: String, CaseIterable, Identifiable {
-    case general = "General", wireguard = "WireGuard", cisco = "Cisco", helper = "Helper"
+    case general = "General", wireguard = "WireGuard", tailscale = "Tailscale", cisco = "Cisco", helper = "Helper"
     var id: Self { self }
     var symbol: String {
         switch self {
         case .general: "gearshape"
         case .wireguard: "globe"
+        case .tailscale: "point.3.connected.trianglepath.dotted"
         case .cisco: "building.2"
         case .helper: "wrench.and.screwdriver"
         }
@@ -29,6 +30,7 @@ struct SettingsView: View {
                 switch client.pane {
                 case .general: GeneralPane(client: client)
                 case .wireguard: WireGuardPane(client: client)
+                case .tailscale: TailscalePane(client: client)
                 case .cisco: CiscoPane(client: client)
                 case .helper: HelperPane(client: client)
                 }
@@ -92,6 +94,30 @@ private struct GeneralPane: View {
     }
 }
 
+/// One of several saved things: click it to use it, or the trash to delete it.
+private struct ChoiceRow: View {
+    let name: String, active: Bool, verb: String
+    let use: () -> Void, delete: () -> Void
+
+    var body: some View {
+        HStack {
+            Button { if !active { use() } } label: {
+                HStack {
+                    Image(systemName: active ? "checkmark.circle.fill" : "circle")
+                        .foregroundStyle(active ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
+                    Text(name).lineLimit(1)
+                    Spacer()
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(name).accessibilityAddTraits(active ? .isSelected : [])
+            Button(action: delete) { Image(systemName: "trash") }
+                .buttonStyle(.borderless).help(verb).accessibilityLabel("\(verb) \(name)")
+        }
+    }
+}
+
 private struct WireGuardPane: View {
     @ObservedObject var client: Client
     @State private var deleting: String?
@@ -104,21 +130,7 @@ private struct WireGuardPane: View {
                     Text("No profiles yet. Import a WireGuard config from your VPN provider or your own server.").foregroundStyle(.secondary)
                 }
                 ForEach(s.profiles, id: \.self) { name in
-                    HStack {
-                        Button { if name != s.active { client.send("profile", name: name) } } label: {
-                            HStack {
-                                Image(systemName: name == s.active ? "checkmark.circle.fill" : "circle")
-                                    .foregroundStyle(name == s.active ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
-                                Text(name).lineLimit(1)
-                                Spacer()
-                            }
-                            .contentShape(.rect)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(name).accessibilityAddTraits(name == s.active ? .isSelected : [])
-                        Button { deleting = name } label: { Image(systemName: "trash") }
-                            .buttonStyle(.borderless).help("Delete").accessibilityLabel("Delete \(name)")
-                    }
+                    ChoiceRow(name: name, active: name == s.active, verb: "Delete") { client.send("profile", name: name) } delete: { deleting = name }
                 }
             } header: {
                 HStack {
@@ -135,6 +147,44 @@ private struct WireGuardPane: View {
                             presenting: deleting) { name in
             Button("Delete", role: .destructive) { client.send("delete", name: name) }
         } message: { _ in Text("Its keys are deleted too. To use it again, you need the original config file.") }
+    }
+}
+
+private struct TailscalePane: View {
+    @ObservedObject var client: Client
+    @State private var removing: Account?
+
+    var body: some View {
+        let s = client.status
+        Form {
+            Section {
+                if s.tailscaleState.isEmpty { // tailscaled keeps the list, so it has to be running
+                    Text("Turn Tailscale on in the menu bar panel to see your tailnets.").foregroundStyle(.secondary)
+                } else if s.accounts.isEmpty {
+                    Text("No tailnets yet. Add one to log in with your browser.").foregroundStyle(.secondary)
+                }
+                ForEach(s.accounts, id: \.id) { a in
+                    ChoiceRow(name: a.title, active: a.id == s.account, verb: "Remove") { client.useAccount(a.id) } delete: { removing = a }
+                }
+            } header: {
+                HStack {
+                    Text("Tailnets")
+                    Spacer()
+                    Button("Add…", systemImage: "plus") { if s.account.isEmpty { client.login() } else { client.addAccount() } }
+                        .controlSize(.small).disabled(s.tailscaleState.isEmpty)
+                }
+            } footer: {
+                if !s.accounts.isEmpty { Text("Click a tailnet to use it. One is active at a time.").foregroundStyle(.secondary) }
+            }
+            .disabled(client.helper != .ready)
+        }
+        .confirmationDialog("Remove \(removing?.title ?? "")?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+                            presenting: removing) { a in
+            Button("Remove", role: .destructive) { client.send("account-delete", name: a.id) }
+        } message: { a in
+            Text((a.id == s.account ? "This disconnects you from it. " : "")
+                + "To use it again, you need to log in. This Mac stays in the tailnet's device list until you delete it in the Tailscale admin console.")
+        }
     }
 }
 
