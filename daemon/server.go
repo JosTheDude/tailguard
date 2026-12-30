@@ -215,7 +215,7 @@ func (e *Engine) do(r Request) error {
 		if err != nil {
 			return err
 		}
-		if !profileName.MatchString(r.Name) || r.Name == warpName {
+		if !profileName.MatchString(r.Name) {
 			return errors.New("the profile name has unsupported characters")
 		}
 		return e.change(func(c *Config) error {
