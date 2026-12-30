@@ -3,7 +3,7 @@
 ## Unreleased
 
 - A setup window walks new users through installing the helper, quitting other VPN apps and picking what to use first. It opens by itself the first time, and from Settings > General.
-- Settings has clearer icons and shows the current state at the top.
+- Settings has clearer icons, shows the current state at the top and has a Credits page.
 - Security: a VPN server you sign in to on the web could read files from your Mac. Tailguard no longer loads anything a server's reply points to.
 - Privacy mode keeps blocking when another app turns the Mac's packet filter off. Tailguard also checks it every minute.
 - An exit node, and devices in your other tailnets, stay reachable while Tailscale is slow to answer.

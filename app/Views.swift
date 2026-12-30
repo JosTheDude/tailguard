@@ -393,52 +393,59 @@ struct DeviceList: View {
 struct Footer: View {
     @ObservedObject var client: Client
     var body: some View {
-        VStack(spacing: 10) {
-            HStack {
-                Button("Settings…") { client.openSettings(client.pane) }
-                Spacer()
-                Button("Quit") { client.quit() }.keyboardShortcut("q")
-            }
-            .controlSize(.small)
-            Credit(icon: 10).font(.caption)
+        HStack {
+            // Equally wide, so the credit is centered
+            Button { client.openSettings(client.pane) } label: { Text("Settings").frame(width: 46) }
+            Spacer()
+            Credit()
+            Spacer()
+            Button { client.quit() } label: { Text("Quit").frame(width: 46) }.keyboardShortcut("q")
         }
+        .controlSize(.small)
     }
 }
 
 struct Credit: View {
-    var icon: CGFloat = 12
+    static let site = URL(string: "https://barnav.pizza")!
+
     var body: some View {
-        Link(destination: URL(string: "https://barnav.pizza")!) {
-            HStack(spacing: 5) {
-                // Tilted, or it looks like the Wi-Fi symbol
-                PizzaSlice().fill(style: FillStyle(eoFill: true)).frame(width: icon, height: icon * 7 / 6)
-                    .rotationEffect(.degrees(30)).accessibilityHidden(true)
+        Link(destination: Self.site) {
+            HStack(spacing: 4) {
+                PizzaSlice().fill(style: FillStyle(eoFill: true)).frame(width: 11, height: 12).rotationEffect(.degrees(12)).accessibilityHidden(true)
                 Text("Made by barnav.pizza")
             }
-            .foregroundStyle(.secondary)
+            .font(.caption).foregroundStyle(.secondary)
         }
         .buttonStyle(.plain)
     }
 }
 
-/// SF Symbols has no pizza. Fill with the even-odd rule, which cuts out the pepperoni.
+/// SF Symbols has no pizza. Fill all of it with the even-odd rule, which cuts out the pepperoni.
 struct PizzaSlice: Shape {
+    enum Part { case crust, cheese, pepperoni }
+    var parts: [Part] = [.crust, .cheese, .pepperoni]
+
     func path(in r: CGRect) -> Path {
         func at(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: r.minX + x * r.width, y: r.minY + y * r.height) }
         var p = Path()
-        // Crust
-        p.move(to: at(0.13, 0.22))
-        p.addQuadCurve(to: at(0.87, 0.22), control: at(0.5, 0.02))
-        p = p.strokedPath(StrokeStyle(lineWidth: r.width * 0.2, lineCap: .round))
-        // Slice, a little below the crust
-        p.move(to: at(0.1, 0.4))
-        p.addQuadCurve(to: at(0.9, 0.4), control: at(0.5, 0.2))
-        p.addLine(to: at(0.56, 0.96))
-        p.addQuadCurve(to: at(0.44, 0.96), control: at(0.5, 1.04))
-        p.closeSubpath()
-        for (x, y, d) in [(0.36, 0.48, 0.2), (0.64, 0.52, 0.2), (0.48, 0.74, 0.17)] {
-            let c = at(x, y), d = d * r.width
-            p.addEllipse(in: CGRect(x: c.x - d / 2, y: c.y - d / 2, width: d, height: d))
+        if parts.contains(.crust) {
+            var arc = Path()
+            arc.move(to: at(0.11, 0.2))
+            arc.addQuadCurve(to: at(0.89, 0.2), control: at(0.5, 0.02))
+            p.addPath(arc.strokedPath(StrokeStyle(lineWidth: r.width * 0.21, lineCap: .round)))
+        }
+        if parts.contains(.cheese) {
+            p.move(to: at(0.1, 0.38))
+            p.addQuadCurve(to: at(0.9, 0.38), control: at(0.5, 0.2))
+            p.addLine(to: at(0.57, 0.95))
+            p.addQuadCurve(to: at(0.43, 0.95), control: at(0.5, 1.05))
+            p.closeSubpath()
+        }
+        if parts.contains(.pepperoni) {
+            for (x, y, d) in [(0.37, 0.46, 0.2), (0.62, 0.55, 0.2), (0.48, 0.75, 0.14)] {
+                let c = at(x, y), d = d * r.width
+                p.addEllipse(in: CGRect(x: c.x - d / 2, y: c.y - d / 2, width: d, height: d))
+            }
         }
         return p
     }

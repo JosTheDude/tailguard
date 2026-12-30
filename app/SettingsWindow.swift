@@ -2,7 +2,7 @@ import ServiceManagement
 import SwiftUI
 
 enum Pane: String, CaseIterable, Identifiable {
-    case general = "General", wireguard = "WireGuard", tailscale = "Tailscale", cisco = "Special", helper = "Helper"
+    case general = "General", wireguard = "WireGuard", tailscale = "Tailscale", cisco = "Special", helper = "Helper", credits = "Credits"
     var id: Self { self }
     var color: Color {
         switch self {
@@ -11,6 +11,7 @@ enum Pane: String, CaseIterable, Identifiable {
         case .tailscale: .indigo
         case .cisco: .blue
         case .helper: .orange
+        case .credits: .pink
         }
     }
     var symbol: String {
@@ -20,6 +21,7 @@ enum Pane: String, CaseIterable, Identifiable {
         case .tailscale: "point.3.connected.trianglepath.dotted"
         case .cisco: "building.2"
         case .helper: "wrench.and.screwdriver"
+        case .credits: "heart"
         }
     }
 }
@@ -42,6 +44,7 @@ struct SettingsView: View {
                 case .tailscale: TailscalePane(client: client)
                 case .cisco: CiscoPane(client: client)
                 case .helper: HelperPane(client: client)
+                case .credits: CreditsPane()
                 }
             }
             .formStyle(.grouped)
@@ -148,7 +151,6 @@ private struct GeneralPane: View {
                 }
                 .accessibilityLabel("Check for updates automatically")
             }
-            Section {} footer: { Credit().font(.callout).frame(maxWidth: .infinity).padding(.vertical, 8) }
         }
     }
 }
@@ -401,6 +403,52 @@ struct PresetEditor: View {
             .padding([.horizontal, .bottom], 20)
         }
         .frame(width: 420, height: 370)
+    }
+}
+
+private struct CreditsPane: View {
+    private func row(_ name: String, _ detail: String, _ url: String) -> some View {
+        LabeledContent {
+            Link(destination: URL(string: url)!) { Image(systemName: "arrow.up.right") }
+                .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("Open the \(name) website")
+        } label: {
+            Text(name)
+            Text(detail)
+        }
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                VStack(spacing: 14) {
+                    ZStack {
+                        PizzaSlice(parts: [.cheese]).fill(Color(red: 1, green: 0.8, blue: 0.36).gradient)
+                        PizzaSlice(parts: [.crust]).fill(Color(red: 0.82, green: 0.52, blue: 0.24).gradient)
+                        PizzaSlice(parts: [.pepperoni]).fill(Color(red: 0.84, green: 0.27, blue: 0.2).gradient)
+                    }
+                    .frame(width: 60, height: 66).rotationEffect(.degrees(12)).accessibilityHidden(true)
+                    VStack(spacing: 2) {
+                        Text("Made by").font(.callout).foregroundStyle(.secondary)
+                        Text("barnav.pizza").font(.title.weight(.semibold))
+                    }
+                    HStack {
+                        Link("Website", destination: Credit.site)
+                        Link("GitHub", destination: URL(string: "https://github.com/JosTheDude")!)
+                        Link("Twitter", destination: URL(string: "https://x.com/barnav")!)
+                    }
+                    .buttonStyle(.bordered)
+                }
+                .frame(maxWidth: .infinity).padding(.vertical, 20)
+            }
+            Section("Built with") {
+                row("Tailscale", "Connects your tailnets.", "https://tailscale.com")
+                row("WireGuard", "Carries your public traffic.", "https://www.wireguard.com")
+                row("OpenConnect", "Connects to Cisco, GlobalProtect and Fortinet.", "https://gitlab.com/openconnect/openconnect")
+            }
+            Section {
+                row("Source code", "Tailguard is open source, under the MIT license.", "https://github.com/JosTheDude/tailguard")
+            }
+        }
     }
 }
 
