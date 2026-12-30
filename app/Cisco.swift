@@ -137,7 +137,7 @@ enum Cisco {
         request.setValue("1", forHTTPHeaderField: "X-Aggregate-Auth")
         let (data, response) = try await URLSession(configuration: .ephemeral).data(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw CiscoError("The VPN server returned an error.") }
-        guard let xml = try? XMLDocument(data: data), xml.rootElement()?.name == "config-auth" else {
+        guard let xml = try? XMLDocument(data: data, options: .nodeLoadExternalEntitiesNever), xml.rootElement()?.name == "config-auth" else {
             throw CiscoError("\(host) does not look like a Cisco VPN server.")
         }
         return xml
