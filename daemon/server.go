@@ -151,12 +151,34 @@ func (e *Engine) do(r Request) error {
 		e.stopCisco(false)
 		e.report()
 		return nil
+	case "warp": // turning it on the first time registers this Mac, which accepts Cloudflare's terms: the app asks before it sends this
+		return e.turnWARP(r.Value)
+	case "warp-delete":
+		return e.deleteWARP()
+	case "openvpn-import":
+		return e.importOpenVPN(r.Name, r.Config)
+	case "openvpn-profile":
+		return e.useOpenVPN(r.Name)
+	case "openvpn-delete":
+		return e.deleteOpenVPN(r.Name)
+	case "openvpn": // name is the username, config the password and key the answer to the profile's challenge, each empty if not needed
+		if r.Value {
+			return e.startOpenVPN(r.Name, r.Config, r.Key)
+		}
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		e.stopOpenVPN()
+		e.report()
+		return nil
+	case "openvpn-answer": // config is the answer to OpenVPNQuestion
+		return e.answerOpenVPN(r.Config)
 	case "pause", "resume":
 		return e.change(func(c *Config) error { c.Paused = r.Op == "pause"; return nil })
 	case "reset":
 		return e.change(func(c *Config) error {
 			c.WireGuard, c.Tailscale, c.Privacy = false, false, false
 			e.stopCisco(false)
+			e.stopOpenVPN()
 			return nil
 		})
 	case "set":
@@ -164,6 +186,9 @@ func (e *Engine) do(r Request) error {
 			switch r.Key {
 			case "wireguard":
 				c.WireGuard = r.Value
+				if r.Value {
+					c.leaveWARP()
+				}
 			case "tailscale":
 				c.Tailscale = r.Value
 			case "privacy":
@@ -190,7 +215,7 @@ func (e *Engine) do(r Request) error {
 		if err != nil {
 			return err
 		}
-		if !profileName.MatchString(r.Name) {
+		if !profileName.MatchString(r.Name) || r.Name == warpName {
 			return errors.New("the profile name has unsupported characters")
 		}
 		return e.change(func(c *Config) error {

@@ -35,6 +35,10 @@ type Config struct {
 	SeveralTailnets bool              // beta: more than one may be on
 	Main            string            // the tailnet that has exit nodes and tailscaled's own routes and DNS
 	Endpoints       map[string]string // last known server addresses, for when lookups fail
+	WARP            *warpAccount      `json:",omitempty"` // this Mac's registration, whose profile is Profiles[warpName]
+	LastProfile     string            // the WireGuard profile to go back to after WARP
+	OpenVPN         map[string]*ovpnProfile
+	ActiveOpenVPN   string
 }
 
 // Status is everything the app may see. It never contains keys.
@@ -69,7 +73,26 @@ type Status struct {
 	CiscoKept       bool      `json:"ciscoKept"` // off, but still signed in
 	KeepCisco       bool      `json:"keepCisco"`
 	Profiles        []string  `json:"profiles"`
-	Active          string    `json:"active"`
+	Active          string    `json:"active"`     // never WARP: the WireGuard profile that is or would be used
+	WARP            bool      `json:"warp"`       // this Mac is registered
+	WARPActive      bool      `json:"warpActive"` // WARP, not a WireGuard profile, is what the WireGuard fields above describe
+
+	OpenVPN         bool             `json:"openvpn"`
+	OpenVPNUp       bool             `json:"openvpnUp"`
+	OpenVPNIP       string           `json:"openvpnIP"`
+	OpenVPNError    string           `json:"openvpnError"`
+	OpenVPNProfiles []OpenVPNProfile `json:"openvpnProfiles"`
+	OpenVPNActive   string           `json:"openvpnActive"`
+	OpenVPNURL      string           `json:"openvpnURL"`      // a web sign-in the server is waiting for, always https
+	OpenVPNQuestion string           `json:"openvpnQuestion"` // what the server asks, such as for a one-time code
+}
+
+// OpenVPNProfile is what the app needs to know to connect. The config, which has keys, stays here.
+type OpenVPNProfile struct {
+	Name      string `json:"name"`
+	Host      string `json:"host"`
+	Login     bool   `json:"login"`     // needs a username and password
+	Challenge string `json:"challenge"` // text of a question to ask together with them
 }
 
 type Engine struct {
@@ -89,6 +112,8 @@ type Engine struct {
 	wgErr      error
 	tsErr      error
 	ciscoErr   error
+	ovpn       *openvpn // not in Config: like Cisco, it is started by hand
+	ovpnErr    error
 	failures   int
 	network    string // the network last tried, so our own interface changes do not look like new ones
 	timer      *time.Timer
@@ -105,6 +130,9 @@ func newEngine(publish func(Status)) *Engine {
 	}
 	if e.cfg.Endpoints == nil {
 		e.cfg.Endpoints = map[string]string{}
+	}
+	if e.cfg.OpenVPN == nil {
+		e.cfg.OpenVPN = map[string]*ovpnProfile{}
 	}
 	e.cfg.fixTailnets()
 	e.timer = time.AfterFunc(time.Hour, e.tick)
@@ -162,7 +190,8 @@ func (e *Engine) start() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	clearDNS() // left behind if we crashed
-	clearCiscoDNS()
+	clearResolvers(resolverMark)
+	clearResolvers(ovpnMark)
 	for _, id := range e.cfg.extras() {
 		if e.cfg.tailnet(id).Login == "" { // a login nobody finished
 			os.RemoveAll(filepath.Join(stateDir, id))
@@ -205,6 +234,7 @@ func (e *Engine) apply() {
 	c := &e.cfg
 	if c.Paused {
 		e.stopCisco(false) // first, because logging off can need WireGuard
+		e.stopOpenVPN()
 	}
 	e.guard()
 	e.routeExit() // first, because WireGuard may need its routes
@@ -219,6 +249,7 @@ func (e *Engine) apply() {
 	e.applyTailnets()
 	e.routeExit()
 	e.routeCisco()
+	e.routeOpenVPN()
 	if !c.Privacy || c.Paused {
 		pfDisable()
 		e.loaded, e.pfErr = "", nil
@@ -330,6 +361,7 @@ func (e *Engine) tick() {
 		}
 	}
 	defer e.routeCisco()
+	defer e.routeOpenVPN()
 	defer e.routeExit()
 	if !e.cfg.WireGuard || e.cfg.Paused {
 		return
@@ -357,6 +389,7 @@ func (e *Engine) networkChanged(woke bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	defer e.routeCisco()
+	defer e.routeOpenVPN()
 	defer e.routeExit()
 	e.recheck()
 	if !e.cfg.WireGuard || e.cfg.Paused {
@@ -397,6 +430,7 @@ func (e *Engine) refresh() {
 	e.rememberTailnets()
 	e.routeExit()
 	e.routeCisco()
+	e.routeOpenVPN()
 	e.report()
 }
 
@@ -414,6 +448,7 @@ func (e *Engine) withTailnet(id string, f func(*tailnet, context.Context) error)
 	defer cancel()
 	defer e.report()
 	defer e.routeCisco()
+	defer e.routeOpenVPN()
 	defer e.routeExit()
 	return f(t, ctx)
 }
@@ -423,6 +458,7 @@ func (e *Engine) shutdown() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.stopCisco(false)
+	e.stopOpenVPN()
 	e.disconnect()
 	e.stopAllTailnets()
 	e.routeExit()
@@ -471,6 +507,8 @@ func (e *Engine) status() Status {
 		}
 	}
 	e.tailnetStatus(&s)
+	e.warpStatus(&s)
+	e.openvpnStatus(&s)
 	s.State = overall(s, c.Reconnect && c.Profiles[c.Active] != nil)
 	return s
 }
@@ -543,7 +581,7 @@ func (e *Engine) diagnostics() string {
 	for i := range s.Accounts {
 		s.Accounts[i].Tailnet, s.Accounts[i].Login, s.Accounts[i].IP = "", "", ""
 	}
-	s.Devices, s.Tailnet, s.LoginURL, s.SelfIP, s.ExitNode, s.Active, s.Profiles = nil, "", "", "", "", "", nil
+	s.Devices, s.Tailnet, s.LoginURL, s.SelfIP, s.ExitNode, s.Active, s.Profiles, s.OpenVPNProfiles, s.OpenVPNActive, s.OpenVPNURL = nil, "", "", "", "", "", nil, nil, "", ""
 	js, _ := json.MarshalIndent(s, "", "  ")
 	var b strings.Builder
 	fmt.Fprintf(&b, "Tailguard %s\n%s\n", version, js)

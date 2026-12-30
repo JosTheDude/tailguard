@@ -61,6 +61,12 @@ func main() {
 		}
 		return
 	}
+	if cmd == "openvpn-event" {
+		if err := openvpnEvent(os.NewFile(3, "daemon")); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if os.Geteuid() != 0 {
 		log.Fatal("tailguardd must run as root")
 	}
@@ -116,7 +122,7 @@ func install(uid int) error {
 	if err := os.MkdirAll(stateDir, 0700); err != nil {
 		return err
 	}
-	for _, name := range []string{"tailguardd", "tailscaled", "openconnect"} {
+	for _, name := range []string{"tailguardd", "tailscaled", "openconnect", "openvpn"} {
 		if err := copyFile(filepath.Join(filepath.Dir(self), name), filepath.Join(home, name)); err != nil {
 			return err
 		}
@@ -166,7 +172,8 @@ func uninstall() error {
 	bootout("system/" + label)
 	pfDisable()
 	clearDNS()
-	clearCiscoDNS()
+	clearResolvers(resolverMark)
+	clearResolvers(ovpnMark)
 	writeResolvers(resolverDir, nil)
 	run(filepath.Join(home, "tailscaled"), "--cleanup", "--tun="+tsTun)
 	return errors.Join(os.RemoveAll(home), os.RemoveAll(filepath.Dir(socketPath)), remove(plistPath), remove(logPath))

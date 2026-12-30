@@ -188,9 +188,10 @@ func parseCisco(host string, env map[string]string) (n ciscoNet, err error) {
 	return n, nil
 }
 
-func (n ciscoNet) apply() error {
+// apply sets up an interface. Resolver files start with mark, so only their owner removes them.
+func (n ciscoNet) apply(tun, mark string) error {
 	ip := n.addr.String()
-	if _, err := run("/sbin/ifconfig", ciscoTun, "inet", ip, ip, "netmask", "255.255.255.255", "mtu", strconv.Itoa(n.mtu), "up"); err != nil {
+	if _, err := run("/sbin/ifconfig", tun, "inet", ip, ip, "netmask", "255.255.255.255", "mtu", strconv.Itoa(n.mtu), "up"); err != nil {
 		return err
 	}
 	routes := n.routes
@@ -198,14 +199,14 @@ func (n ciscoNet) apply() error {
 		routes = append(routes, netip.PrefixFrom(d, d.BitLen()))
 	}
 	for _, p := range routes {
-		if err := addRoute(p, ciscoTun, true); err != nil {
+		if err := addRoute(p, tun, true); err != nil {
 			return err
 		}
 	}
 	if len(n.dns) == 0 {
 		return nil
 	}
-	text := resolverMark
+	text := mark
 	for _, d := range n.dns {
 		text += "nameserver " + d.String() + "\n"
 	}
@@ -223,10 +224,10 @@ func (n ciscoNet) apply() error {
 	return nil
 }
 
-func clearCiscoDNS() {
+func clearResolvers(mark string) {
 	files, _ := filepath.Glob(resolverDir + "/*")
 	for _, f := range files {
-		if b, err := os.ReadFile(f); err == nil && strings.HasPrefix(string(b), resolverMark) {
+		if b, err := os.ReadFile(f); err == nil && strings.HasPrefix(string(b), mark) {
 			os.Remove(f)
 		}
 	}
@@ -318,7 +319,7 @@ func (e *Engine) ciscoChanged(c *cisco, env map[string]string) {
 	case "connect":
 		n, err := parseCisco(strings.Split(c.host, ":")[0], env)
 		if err == nil {
-			err = n.apply()
+			err = n.apply(ciscoTun, resolverMark)
 		}
 		if err != nil {
 			log.Printf("cisco: %v", err)
@@ -340,7 +341,7 @@ func (e *Engine) stopCisco(keep bool) {
 	e.ciscoErr = nil
 	if c := e.cisco; c != nil {
 		e.cisco = nil
-		clearCiscoDNS()
+		clearResolvers(resolverMark)
 		c.stop(keep) // destroys the interface, and its routes with it
 		run("/sbin/route", "-n", "delete", "-host", c.endpoint.String())
 		if keep {

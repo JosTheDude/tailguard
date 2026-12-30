@@ -117,7 +117,7 @@ func extraTun(id string) string {
 
 func ourTun(name string) bool {
 	n, err := strconv.Atoi(strings.TrimPrefix(name, "utun"))
-	return err == nil && n >= 8471 && n <= 8473+maxTailnets
+	return err == nil && n >= 8470 && n <= 8473+maxTailnets
 }
 
 func (e *Engine) extraTuns() (tuns []string) {
