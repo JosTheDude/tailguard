@@ -153,7 +153,7 @@ private struct GeneralPane: View {
                 .accessibilityLabel("Check for updates automatically")
                 Toggle(isOn: $betaUpdates) {
                     Text("Get beta updates")
-                    Text("Tells you about betas too. They have new features early, and more bugs.")
+                    Text("Get beta channel updates. These are experimental with more features but potential bugs.")
                 }
                 .accessibilityLabel("Get beta updates")
                 .disabled(client.checkingUpdate)
