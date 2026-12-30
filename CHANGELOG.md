@@ -26,6 +26,10 @@
 - Tailnets on a custom server, such as your own Headscale, work too. Diagnostics hide their names, as they do for Tailscale's.
 - Tailguard tells you when a new version is out, in the menu bar panel and in Settings > General. It asks GitHub at most once a day and installs nothing. You can turn it off.
 
+## 0.3.1 - 2026-12-29
+
+- Security: a Cisco server you sign in to could read files from your Mac. Tailguard no longer loads anything a server's reply points to.
+
 ## 0.3.0 - 2026-12-29
 
 - Cisco can stay signed in when you turn it off, so turning it back on skips the sign-in and any second step. It is off by default, in Settings > Cisco.
