@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"io"
 	"log"
 	"net"
 	"net/netip"
@@ -64,12 +63,12 @@ func startTailnet(bin, stateDir, socket, tun string, extra bool, changed func(),
 	}
 	cmd := exec.Command(args[0], args[1:]...)
 	cmd.Env = append(os.Environ(), "PATH="+shimDir+":/usr/bin:/bin:/usr/sbin:/sbin")
-	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard // chatty, and full of peer addresses
+	// Its output goes nowhere: it is chatty, and full of peer addresses
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	t := &tailnet{tun: tun, extra: extra, cmd: cmd, cancel: cancel, client: &local.Client{Socket: socket, UseSocketOnly: true}, done: make(chan struct{})}
+	t := &tailnet{tun: tun, extra: extra, cmd: cmd, cancel: cancel, client: &local.Client{Socket: socket, UseSocketOnly: true, OmitAuth: true}, done: make(chan struct{})}
 	if extra {
 		var err error
 		if t.names, err = net.ListenPacket("udp4", "127.0.0.1:0"); err != nil {
@@ -111,6 +110,9 @@ func (t *tailnet) watch(ctx context.Context, changed func()) {
 				n, err := w.Next()
 				if err != nil {
 					break
+				}
+				if len(n.PeersRemoved) > 0 {
+					clear(seen) // one that comes back needs its route again
 				}
 				newPeer := false
 				for _, p := range n.PeersChanged {

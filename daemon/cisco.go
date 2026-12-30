@@ -22,9 +22,10 @@ import (
 
 const (
 	ciscoTun     = "utun8473"
-	resolverDir  = "/etc/resolver"
 	resolverMark = "# Added by Tailguard\n"
 )
+
+var resolverDir = "/etc/resolver" // a variable for tests
 
 // path is how the VPN server is reached. A change means its host route must be replaced.
 type path struct {
@@ -156,11 +157,12 @@ func parseCisco(host string, env map[string]string) (n ciscoNet, err error) {
 			n.domains = append(n.domains, d)
 		}
 	}
+	public := 0
 	count, _ := strconv.Atoi(env["CISCO_SPLIT_INC"])
 	for i := range count {
 		k := fmt.Sprintf("CISCO_SPLIT_INC_%d_", i)
 		p, err := netip.ParsePrefix(env[k+"ADDR"] + "/" + env[k+"MASKLEN"])
-		if err != nil {
+		if err != nil || !p.Addr().Is4() {
 			return n, errors.New("the server sent a bad route")
 		}
 		if p.Bits() < 8 {
@@ -170,7 +172,14 @@ func parseCisco(host string, env map[string]string) (n ciscoNet, err error) {
 			log.Printf("cisco: skipped %s, it belongs to the tailnet", p)
 			continue
 		}
-		n.routes = append(n.routes, p.Masked())
+		p = p.Masked()
+		if !p.Addr().IsPrivate() {
+			public += 1 << (32 - p.Bits())
+		}
+		n.routes = append(n.routes, p)
+	}
+	if public > 1<<28 { // many narrow routes can add up to everything
+		return n, errors.New("the VPN wants to carry most of your traffic, which Tailguard does not allow")
 	}
 	if len(n.routes) == 0 {
 		return n, errors.New("the VPN wants to carry all of your traffic, which Tailguard does not allow. " +

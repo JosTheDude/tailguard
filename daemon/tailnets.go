@@ -34,7 +34,6 @@ const (
 	maxTailnets  = 16
 	// Every file for tailnets starts with this. Not resolverMark, because they have to outlive a Cisco session.
 	tailnetMark = "# Added by Tailguard for Tailscale\n"
-	searchFile  = resolverDir + "/search.tailguard"
 )
 
 // Two tailscaleds would delete each other's DNS settings, so only the main one may write them.
@@ -156,6 +155,7 @@ func (e *Engine) applyTailnets() {
 		return
 	}
 	if e.ts == nil {
+		e.exit = "" // it was the last one's
 		e.ts, e.tsErr = e.startTailscale(c.Main, tsTun, tsSocket)
 	}
 	for _, id := range c.extras() {
@@ -176,8 +176,16 @@ func (e *Engine) startTailscale(id, tun, socket string) (*tailnet, error) {
 	if o := otherVPN(); o != "" {
 		return nil, fmt.Errorf("another VPN is using %s. Quit it, then reconnect", o)
 	}
+	started := time.Now()
 	t, err := startTailnet(filepath.Join(home, "tailscaled"), filepath.Join(stateDir, id), socket, tun, id != e.cfg.Main, e.refresh, func(t *tailnet) {
-		time.Sleep(3 * time.Second)
+		e.mu.Lock()
+		if time.Since(started) > 5*time.Minute {
+			e.crashes[id] = 0
+		}
+		wait := min(3*time.Second<<min(e.crashes[id], 7), 5*time.Minute)
+		e.crashes[id]++
+		e.mu.Unlock()
+		time.Sleep(wait)
 		e.mu.Lock()
 		defer e.mu.Unlock()
 		switch t {
@@ -330,9 +338,16 @@ func (e *Engine) rememberTailnets() (err error) {
 // routeTailnets connects what tailscaled cannot for tailnets beside the main one: routes, because each would claim the
 // whole Tailscale range, and names, because all of them answer on 100.100.100.100.
 func (e *Engine) routeTailnets() {
+	if e.ts == nil && len(e.more) > 0 {
+		return // it is restarting, and without its devices we cannot tell which addresses clash
+	}
 	var mainStatus *ipnstate.Status
+	var err error
 	if e.ts != nil {
-		mainStatus, _ = e.ts.status()
+		if mainStatus, err = e.ts.status(); err != nil {
+			e.again.Reset(30 * time.Second) // starting or busy: leave everything as it is until it answers
+			return
+		}
 	}
 	routes, files, search := map[netip.Prefix]string{}, map[string]string{}, []string{}
 	taken := addresses(mainStatus)
@@ -342,19 +357,15 @@ func (e *Engine) routeTailnets() {
 			continue
 		}
 		st, err := t.status()
-		if err != nil { // busy: keep what it has until it answers
-			for p, tun := range e.peerRoutes {
-				if tun == t.tun {
-					routes[p] = tun
-				}
-			}
-			continue
+		if err != nil {
+			e.again.Reset(30 * time.Second)
+			return
 		}
 		if st.BackendState != "Running" {
 			continue
 		}
 		if len(st.TailscaleIPs) == 0 || !hasAddress(t.tun, st.TailscaleIPs[0]) {
-			time.AfterFunc(500*time.Millisecond, e.refresh) // a route added before its address would use the wrong one
+			e.again.Reset(500 * time.Millisecond) // a route added before its address would use the wrong one
 			continue
 		}
 		for _, p := range st.Peer {
@@ -379,7 +390,7 @@ func (e *Engine) routeTailnets() {
 		search = slices.Insert(search, 0, d)
 	}
 	if len(search) > 0 {
-		files[searchFile] = "search " + strings.Join(search, " ") + "\n"
+		files[filepath.Join(resolverDir, "search.tailguard")] = "search " + strings.Join(search, " ") + "\n"
 	}
 	if err := writeResolvers(resolverDir, files); err != nil {
 		log.Printf("tailnet names: %v", err)

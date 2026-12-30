@@ -18,13 +18,17 @@ import (
 const (
 	home       = "/Library/Application Support/Tailguard"
 	stateDir   = home + "/state"
-	configPath = stateDir + "/config.json"
-	tokenPath  = stateDir + "/pf-token"
 	socketPath = "/var/run/tailguard/tailguardd.sock"
 	tsSocket   = "/var/run/tailguard/tailscaled.sock"
 	label      = "io.github.josthedude.tailguardd"
 	plistPath  = "/Library/LaunchDaemons/" + label + ".plist"
 	logPath    = "/Library/Logs/Tailguard.log"
+)
+
+// Variables for tests.
+var (
+	configPath = stateDir + "/config.json"
+	tokenPath  = stateDir + "/pf-token"
 )
 
 var version = "dev" // set by scripts/build.sh
@@ -147,9 +151,19 @@ func bootstrap(domain, plist string) error {
 	}
 }
 
+// bootout stops a service and waits for it, because launchctl can return while the service is still shutting down.
+func bootout(service string) {
+	run("/bin/launchctl", "bootout", service)
+	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(250 * time.Millisecond) {
+		if _, err := run("/bin/launchctl", "print", service); err != nil {
+			return
+		}
+	}
+}
+
 // uninstall puts the network back and removes every file Tailguard owns, saved keys included.
 func uninstall() error {
-	run("/bin/launchctl", "bootout", "system/"+label)
+	bootout("system/" + label)
 	pfDisable()
 	clearDNS()
 	clearCiscoDNS()

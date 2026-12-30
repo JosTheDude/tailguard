@@ -49,10 +49,8 @@ func pfEnable(rules string) error {
 	if _, err := runIn(rules, "/sbin/pfctl", "-q", "-a", pfAnchor, "-f", "-"); err != nil {
 		return err
 	}
-	if pfCheck() == nil {
-		return nil
-	}
-	// pfctl -E is reference counted, so releasing our token never turns pf off for anyone else.
+	// Even if pf is already on: whoever turned it on can turn it off again, unless we hold a reference of our own.
+	// Releasing ours never turns it off for anyone else.
 	out, err := run("/sbin/pfctl", "-E")
 	if err != nil {
 		return err

@@ -92,16 +92,14 @@ type Engine struct {
 	failures   int
 	network    string // the network last tried, so our own interface changes do not look like new ones
 	timer      *time.Timer
+	pfTimer    *time.Timer    // checks pf while privacy mode is on
+	again      *time.Timer    // refreshes once a tailnet should be ready
+	crashes    map[string]int // of each tailnet's tailscaled in a row
 	publish    func(Status)
 }
 
 func newEngine(publish func(Status)) *Engine {
-	e := &Engine{publish: publish, more: map[string]*tailnet{}, peerRoutes: map[netip.Prefix]string{}, cfg: Config{Reconnect: true, LAN: true}}
-	if b, err := os.ReadFile(configPath); err == nil {
-		if err := json.Unmarshal(b, &e.cfg); err != nil {
-			log.Printf("config unreadable, starting fresh: %v", err)
-		}
-	}
+	e := &Engine{publish: publish, more: map[string]*tailnet{}, peerRoutes: map[netip.Prefix]string{}, crashes: map[string]int{}, cfg: loadConfig()}
 	if e.cfg.Profiles == nil {
 		e.cfg.Profiles = map[string]*Profile{}
 	}
@@ -111,7 +109,36 @@ func newEngine(publish func(Status)) *Engine {
 	e.cfg.fixTailnets()
 	e.timer = time.AfterFunc(time.Hour, e.tick)
 	e.timer.Stop()
+	e.pfTimer = time.AfterFunc(time.Hour, func() {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		e.recheck()
+	})
+	e.pfTimer.Stop()
+	e.again = time.AfterFunc(time.Hour, e.refresh)
+	e.again.Stop()
 	return e
+}
+
+// loadConfig reads the saved config. A damaged one is set aside rather than overwritten, because it holds the
+// profiles' keys, and privacy mode stays on if it was.
+func loadConfig() Config {
+	c := Config{Reconnect: true, LAN: true}
+	b, err := os.ReadFile(configPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return c
+	}
+	if err == nil {
+		err = json.Unmarshal(b, &c)
+	}
+	if err != nil {
+		aside := fmt.Sprintf("%s.damaged-%d", configPath, time.Now().Unix())
+		log.Printf("config unreadable, starting fresh and keeping it as %s: %v", aside, errors.Join(err, os.Rename(configPath, aside)))
+		if _, err := os.Stat(tokenPath); err == nil { // only there while privacy mode is on
+			c.Privacy = true
+		}
+	}
+	return c
 }
 
 func (e *Engine) save() error {
@@ -120,7 +147,12 @@ func (e *Engine) save() error {
 		return err
 	}
 	tmp := configPath + ".tmp"
-	if err := os.WriteFile(tmp, b, 0600); err != nil {
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(b)
+	if err := errors.Join(err, f.Sync(), f.Close()); err != nil { // synced, or losing power could leave it empty
 		return err
 	}
 	return os.Rename(tmp, configPath)
@@ -174,10 +206,7 @@ func (e *Engine) apply() {
 	if c.Paused {
 		e.stopCisco(false) // first, because logging off can need WireGuard
 	}
-	privacy := c.Privacy && !c.Paused
-	if privacy {
-		e.guard()
-	}
+	e.guard()
 	e.routeExit() // first, because WireGuard may need its routes
 	if c.WireGuard && !c.Paused {
 		if e.tun == nil {
@@ -190,14 +219,19 @@ func (e *Engine) apply() {
 	e.applyTailnets()
 	e.routeExit()
 	e.routeCisco()
-	if !privacy {
+	if !c.Privacy || c.Paused {
 		pfDisable()
 		e.loaded, e.pfErr = "", nil
 	}
 	e.report()
 }
 
+// guard blocks everything outside the tunnels while privacy mode is on, and repairs that if another app undid it.
 func (e *Engine) guard() {
+	if !e.cfg.Privacy || e.cfg.Paused {
+		return
+	}
+	e.pfTimer.Reset(time.Minute)
 	rules := pfRules(e.cfg.LAN, e.extraTuns())
 	if e.loaded == rules && pfCheck() == nil {
 		e.pfErr = nil
@@ -207,6 +241,15 @@ func (e *Engine) guard() {
 	e.loaded = rules
 	if e.pfErr != nil {
 		log.Printf("privacy mode: %v", e.pfErr)
+	}
+}
+
+// recheck is guard for when nothing else is about to report.
+func (e *Engine) recheck() {
+	old := text(e.pfErr)
+	e.guard()
+	if text(e.pfErr) != old {
+		e.report()
 	}
 }
 
@@ -278,27 +321,29 @@ func (e *Engine) retry() {
 func (e *Engine) tick() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	var hs time.Time
+	if e.tun != nil {
+		hs = e.tun.handshake()
+		if time.Since(hs) >= handshakeStale && time.Since(e.tun.since) < 15*time.Second {
+			e.timer.Reset(500 * time.Millisecond)
+			return // still connecting, so nothing new to do or report
+		}
+	}
 	defer e.routeCisco()
 	defer e.routeExit()
 	if !e.cfg.WireGuard || e.cfg.Paused {
 		return
 	}
-	if e.cfg.Privacy {
-		e.guard()
-	}
+	e.guard()
 	if e.tun == nil {
 		e.connect()
 		e.report()
 		return
 	}
-	hs := e.tun.handshake()
 	switch {
 	case time.Since(hs) < handshakeStale:
 		e.failures, e.wgErr = 0, nil
 		e.timer.Reset(time.Until(hs.Add(handshakeStale + time.Second)))
-	case hs.IsZero() && time.Since(e.tun.since) < 15*time.Second:
-		e.timer.Reset(500 * time.Millisecond)
-		return // nothing new to report yet
 	default:
 		// In privacy mode pf keeps blocking while the tunnel is down.
 		e.disconnect()
@@ -313,6 +358,7 @@ func (e *Engine) networkChanged(woke bool) {
 	defer e.mu.Unlock()
 	defer e.routeCisco()
 	defer e.routeExit()
+	e.recheck()
 	if !e.cfg.WireGuard || e.cfg.Paused {
 		return
 	}
@@ -326,6 +372,7 @@ func (e *Engine) networkChanged(woke bool) {
 		e.failures = 0
 		e.connect()
 	case woke && e.tun != nil:
+		e.tun.since = time.Now() // time for a new handshake, the last one is from before the sleep
 		e.timer.Reset(time.Second)
 		return
 	default:
@@ -346,9 +393,7 @@ func (e *Engine) reconnect() {
 func (e *Engine) refresh() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.cfg.Privacy && !e.cfg.Paused {
-		e.guard()
-	}
+	e.guard()
 	e.rememberTailnets()
 	e.routeExit()
 	e.routeCisco()

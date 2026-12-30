@@ -4,6 +4,13 @@
 
 - A setup window walks new users through installing the helper, quitting other VPN apps and picking what to use first. It opens by itself the first time, and from Settings > General.
 - Settings has clearer icons and shows the current state at the top.
+- Security: a VPN server you sign in to on the web could read files from your Mac. Tailguard no longer loads anything a server's reply points to.
+- Privacy mode keeps blocking when another app turns the Mac's packet filter off. Tailguard also checks it every minute.
+- An exit node, and devices in your other tailnets, stay reachable while Tailscale is slow to answer.
+- A damaged settings file is kept instead of overwritten, and privacy mode stays on if it was.
+- Servers that send enough routes to carry most of your traffic are refused, however they split them up.
+- WireGuard gets time to reconnect after a long sleep, refreshes are much faster, and a Tailscale that keeps crashing is restarted less and less often.
+- The session cookie of a web sign-in is deleted once it is used.
 
 ## 0.4.0-beta.2 - 2026-12-29
 

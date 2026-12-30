@@ -18,7 +18,8 @@ const dnsKey = "State:/Network/Service/io.github.josthedude.Tailguard/DNS"
 
 func run(name string, args ...string) (string, error) { return runIn("", name, args...) }
 
-func runIn(stdin, name string, args ...string) (string, error) {
+// A variable, so tests can stand in for the system.
+var runIn = func(stdin, name string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)

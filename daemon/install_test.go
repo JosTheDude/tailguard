@@ -26,4 +26,9 @@ func TestBootstrapAfterBootout(t *testing.T) {
 	if err := bootstrap(domain, plist); err != nil {
 		t.Fatal(err)
 	}
+	time.Sleep(500 * time.Millisecond)
+	bootout(domain + "/" + name)
+	if _, err := run("/bin/launchctl", "print", domain+"/"+name); err == nil {
+		t.Error("bootout returned before the service was gone")
+	}
 }

@@ -152,11 +152,15 @@ func (e *Engine) wireGuardFull() bool {
 // routeExit keeps at most one carrier of public traffic. tailscaled remembers an exit node per tailnet, so one can
 // come back with a restart or a switch; WireGuard wins then. It also gives tailscaled its own way out.
 func (e *Engine) routeExit() {
-	e.exit = ""
-	if e.ts != nil {
+	if e.ts == nil {
+		e.exit = ""
+	} else {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-		e.exit, _ = e.ts.exitNode(ctx) // fails until its socket is up, and it reports in then
+		// It cannot answer while it is starting or busy. That does not mean the exit node is gone.
+		if id, err := e.ts.exitNode(ctx); err == nil {
+			e.exit = id
+		}
 		if e.exit != "" && e.wireGuardFull() {
 			if err := e.ts.setExit(ctx, ""); err != nil {
 				log.Printf("exit node: %v", err)

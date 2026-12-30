@@ -37,14 +37,21 @@ func TestParseCisco(t *testing.T) {
 	if err != nil || n.mtu != 1390 || len(n.dns) != 2 || fmt.Sprint(n.domains) != "[lab.internal example.edu ad.example.org]" || len(n.routes) != 1 || n.routes[0].String() != "198.18.0.0/16" {
 		t.Fatalf("%+v %v", n, err)
 	}
+	wide := map[string]string{"CISCO_SPLIT_INC": "17"}
+	for i := range 17 {
+		wide[fmt.Sprintf("CISCO_SPLIT_INC_%d_ADDR", i)] = fmt.Sprintf("%d.0.0.0", 20+i)
+		wide[fmt.Sprintf("CISCO_SPLIT_INC_%d_MASKLEN", i)] = "8"
+	}
 	for name, change := range map[string]map[string]string{
-		"no split routes": {"CISCO_SPLIT_INC": ""},
-		"default route":   {"CISCO_SPLIT_INC_0_ADDR": "0.0.0.0", "CISCO_SPLIT_INC_0_MASKLEN": "0"},
-		"half route":      {"CISCO_SPLIT_INC_0_ADDR": "128.0.0.0", "CISCO_SPLIT_INC_0_MASKLEN": "1"},
-		"missing route":   {"CISCO_SPLIT_INC": "3"},
-		"no address":      {"INTERNAL_IP4_ADDRESS": ""},
-		"bad dns":         {"INTERNAL_IP4_DNS": "x"},
-		"tailnet dns":     {"INTERNAL_IP4_DNS": "100.100.100.100"},
+		"no split routes":  {"CISCO_SPLIT_INC": ""},
+		"default route":    {"CISCO_SPLIT_INC_0_ADDR": "0.0.0.0", "CISCO_SPLIT_INC_0_MASKLEN": "0"},
+		"half route":       {"CISCO_SPLIT_INC_0_ADDR": "128.0.0.0", "CISCO_SPLIT_INC_0_MASKLEN": "1"},
+		"many wide routes": wide,
+		"IPv6 route":       {"CISCO_SPLIT_INC_0_ADDR": "2001:db8::", "CISCO_SPLIT_INC_0_MASKLEN": "48"},
+		"missing route":    {"CISCO_SPLIT_INC": "3"},
+		"no address":       {"INTERNAL_IP4_ADDRESS": ""},
+		"bad dns":          {"INTERNAL_IP4_DNS": "x"},
+		"tailnet dns":      {"INTERNAL_IP4_DNS": "100.100.100.100"},
 	} {
 		env := maps.Clone(good)
 		maps.Copy(env, change)
