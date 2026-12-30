@@ -48,7 +48,7 @@ enum GlobalProtect {
         request.httpBody = Data("tmp=tmp&clientVer=4100&clientos=Mac&ipv6-support=yes".utf8)
         request.setValue(agent, forHTTPHeaderField: "User-Agent")
         let (data, _) = try await URLSession(configuration: .ephemeral).data(for: request)
-        guard let xml = try? XMLDocument(data: data), xml.rootElement()?.name == "prelogin-response", xml.all("//status").first == "Success" else {
+        guard let xml = try? XMLDocument(data: data, options: .nodeLoadExternalEntitiesNever), xml.rootElement()?.name == "prelogin-response", xml.all("//status").first == "Success" else {
             throw CiscoError("\(host) does not look like a GlobalProtect server.")
         }
         guard let method = xml.all("//saml-auth-method").first, !method.isEmpty else { return nil }

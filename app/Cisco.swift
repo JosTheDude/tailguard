@@ -146,7 +146,7 @@ enum Cisco {
         request.setValue("1", forHTTPHeaderField: "X-Aggregate-Auth")
         let (data, response) = try await URLSession(configuration: .ephemeral).data(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw CiscoError("The VPN server returned an error.") }
-        guard let xml = try? XMLDocument(data: data), xml.rootElement()?.name == "config-auth" else {
+        guard let xml = try? XMLDocument(data: data, options: .nodeLoadExternalEntitiesNever), xml.rootElement()?.name == "config-auth" else {
             throw CiscoError("\(host) does not look like a Cisco VPN server.")
         }
         return xml
@@ -301,7 +301,9 @@ struct SavedLogin: Equatable {
                 guard let html = try? await web.evaluateJavaScript("document.documentElement.outerHTML") as? String else { return }
                 return found(GlobalProtect.answer { GlobalProtect.tag($0, in: html) }, at: web.url)
             }
-            guard let token = await answers().first(where: { !$0.value.isEmpty })?.value else { return }
+            let cookies = await answers()
+            guard let token = cookies.first(where: { !$0.value.isEmpty })?.value else { return }
+            for cookie in cookies { await web.configuration.websiteDataStore.httpCookieStore.deleteCookie(cookie) } // it can be the session itself
             finish(.success(.init(token: token)))
             window.close()
         }
