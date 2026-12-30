@@ -393,23 +393,25 @@ struct DeviceList: View {
 struct Footer: View {
     @ObservedObject var client: Client
     var body: some View {
-        HStack {
-            Button("Settings…") { client.openSettings(client.pane) }
-            Spacer()
-            Credit().font(.caption)
-            Spacer()
-            Button("Quit") { client.quit() }.keyboardShortcut("q")
+        VStack(spacing: 10) {
+            HStack {
+                Button("Settings…") { client.openSettings(client.pane) }
+                Spacer()
+                Button("Quit") { client.quit() }.keyboardShortcut("q")
+            }
+            .controlSize(.small)
+            Credit(icon: 10).font(.caption)
         }
-        .controlSize(.small)
     }
 }
 
 struct Credit: View {
+    var icon: CGFloat = 12
     var body: some View {
         Link(destination: URL(string: "https://barnav.pizza")!) {
             HStack(spacing: 5) {
                 // Tilted, or it looks like the Wi-Fi symbol
-                PizzaSlice().fill(style: FillStyle(eoFill: true)).frame(width: 12, height: 14)
+                PizzaSlice().fill(style: FillStyle(eoFill: true)).frame(width: icon, height: icon * 7 / 6)
                     .rotationEffect(.degrees(30)).accessibilityHidden(true)
                 Text("Made by barnav.pizza")
             }
