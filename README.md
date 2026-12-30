@@ -8,6 +8,10 @@
 <p align="center">Deal with multiple tailnets? Tailguard lets you manage and connect to all of them <i>at the same time!</i></p>
 
 <p align="center">
+  <code>brew install --cask JosTheDude/tap/tailguard</code>
+</p>
+
+<p align="center">
   <a href="#install">Install</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="SECURITY.md">Security</a> ·
