@@ -148,7 +148,7 @@ private struct GeneralPane: View {
                 }
                 Toggle(isOn: $checkUpdates) {
                     Text("Check for updates automatically")
-                    Text("Asks GitHub at most once a day, when you open Tailguard. Nothing is downloaded or installed.")
+                    Text("Get notified for updates on the latest features and changes for Tailguard. Nothing is downloaded or installed.")
                 }
                 .accessibilityLabel("Check for updates automatically")
                 Toggle(isOn: $betaUpdates) {
