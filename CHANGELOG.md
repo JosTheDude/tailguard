@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.4.0 - 2026-12-30
+
+Everything from the betas below. What's new since 0.3.1:
+
+- Log in to several tailnets and switch between them, including ones on your own server, such as Headscale.
+- Exit nodes: send public traffic through a device in your tailnet instead of WireGuard. Privacy mode covers it too.
+- Cisco is now part of **Special**, and servers without web sign-in work, with a password and any code they ask for.
+- Beta: using several tailnets at the same time. It is off by default.
+- Beta: GlobalProtect and Fortinet SSL VPNs. Only tested against stand-in servers so far.
+- A setup window for new users, and tidier Settings.
+- Tailguard tells you when a new version is out.
+- Privacy mode holds when another app turns the Mac's packet filter off or the settings file is damaged.
+
 ## 0.4.0-beta.4 - 2026-12-29
 
 - Tailguard can tell you about new betas too, with **Get beta updates** in Settings > General. It starts on if you use a beta.
