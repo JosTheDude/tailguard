@@ -37,8 +37,6 @@ You need a Mac with Apple silicon and macOS 14 or later.
 brew install --cask JosTheDude/tap/tailguard
 ```
 
-Several tailnets, exit nodes, GlobalProtect and Fortinet are only in the beta for now. To get them, install `JosTheDude/tap/tailguard@beta` instead.
-
 Then open Tailguard and:
 
 1. Quit your other VPN apps, including Tailscale, and stop them opening at login.
@@ -71,7 +69,7 @@ Already have Tailguard? Your settings and logins are kept either way:
 - **From Homebrew:** run `brew uninstall --cask tailguard` first.
 - **From the zip:** add `--force` to the command above.
 
-Then open Tailguard and choose **Update Helper…** when it offers. `brew upgrade --cask tailguard@beta` gets you newer betas, and the finished version once it is out. Tailguard itself doesn't tell you about new betas.
+Then open Tailguard and choose **Update Helper…** when it offers. `brew upgrade --cask tailguard@beta` gets you newer betas, and finished versions too.
 
 Without Homebrew, download the zip of the newest version marked **Pre-release** from [Releases](https://github.com/JosTheDude/tailguard/releases) and follow the steps above.
 
@@ -104,13 +102,11 @@ An exit node is a device in your tailnet that your internet traffic can go throu
 
 It takes the place of a WireGuard VPN, so turning one on turns the other off. Privacy mode covers both, and your local network still works.
 
-*New in 0.4, now in beta.*
-
 ### Several tailnets
 
 Choose **Add Tailnet…** in the panel's **Tailnet** menu to log in to another one, then switch from the same menu. Each keeps its own login. To use your own server, such as [Headscale](https://headscale.net), add it in **Settings → Tailscale**.
 
-To stay connected to more than one, turn on **Use several tailnets at once** in **Settings → Tailscale**. This is experimental. You choose one as the main tailnet, and the others have some limits:
+To stay connected to more than one, turn on **Use several tailnets at once** in **Settings → Tailscale**. This is in beta. You choose one as the main tailnet, and the others have some limits:
 
 - Only the main tailnet can use an exit node.
 - If two devices have the same address, you reach the one in the main tailnet. The panel marks the other.
@@ -118,8 +114,6 @@ To stay connected to more than one, turn on **Use several tailnets at once** in 
 - If two tailnets share the same local network, the one that connected first is used.
 
 Removing a tailnet only deletes this Mac's login. Delete the device in that tailnet's admin console too.
-
-*New in 0.4, now in beta.*
 
 ### Special (Cisco, Fortinet, etc.)
 
@@ -205,6 +199,10 @@ The app you see is only the controls. A small helper runs in the background, sta
 Tailscale, Cisco, GlobalProtect and Fortinet connections use the open source [Tailscale](https://github.com/tailscale/tailscale) and [openconnect](https://www.infradead.org/openconnect/) programs, unmodified, and WireGuard uses its official [Go version](https://git.zx2c4.com/wireguard-go/about/). Your saved network settings are never changed.
 
 [docs/architecture.md](docs/architecture.md) has the technical details.
+
+## Something wrong?
+
+[Open an issue](https://github.com/JosTheDude/tailguard/issues/new/choose). The form asks for what helps most. Report leaks and security problems [privately](https://github.com/JosTheDude/tailguard/security/advisories/new) instead.
 
 ## Uninstall
 
