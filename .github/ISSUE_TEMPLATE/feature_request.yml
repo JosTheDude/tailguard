@@ -1,0 +1,18 @@
+name: Feature request
+description: Suggest something new or a change
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: Some things are [out of scope](https://github.com/JosTheDude/tailguard/blob/main/CONTRIBUTING.md), such as analytics and an auto-updater.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Say what gets in the way today.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like Tailguard to do?

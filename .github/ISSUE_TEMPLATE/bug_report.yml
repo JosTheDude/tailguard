@@ -1,0 +1,68 @@
+name: Bug report
+description: Something doesn't work the way it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Issues are public. Leave out keys, passwords, tailnet names and any address or server name you want to keep private.
+
+        Found a security problem, or traffic getting past privacy mode? [Report it privately](https://github.com/JosTheDude/tailguard/security/advisories/new) instead.
+
+        **Stuck without internet?** Choose **Settings → Helper → Reset**, or run `sudo "/Library/Application Support/Tailguard/tailguardd" uninstall` in Terminal. That one also deletes your WireGuard profiles and tailnet logins.
+  - type: dropdown
+    id: area
+    attributes:
+      label: What is it about?
+      multiple: true
+      options:
+        - WireGuard
+        - Tailscale
+        - Several tailnets at once (beta)
+        - Exit nodes
+        - Cisco
+        - GlobalProtect (beta)
+        - Fortinet (beta)
+        - Privacy mode
+        - Installing, updating or the helper
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: Include what you expected instead, and the exact text of any error.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can I make it happen?
+      placeholder: |
+        1. Turn on WireGuard
+        2. Put the Mac to sleep for a few minutes
+        3. Wake it
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Tailguard version
+      description: In Settings → General.
+      placeholder: 0.4.0
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version
+      description: In Apple menu → About This Mac.
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: Report
+      description: Choose **Settings → Helper → Report → Copy** while the problem is happening, and paste it here. It hides public and tailnet addresses and tailnet names, but may name your VPN server, so read it first. Leave this empty if the helper isn't responding.
+      render: text
