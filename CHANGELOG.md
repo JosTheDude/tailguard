@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0-beta.4 - 2026-12-29
 
 - Tailguard can tell you about new betas too, with **Get beta updates** in Settings > General. It starts on if you use a beta.
 - **How to Update** shows the command for how you installed Tailguard.
