@@ -24,7 +24,7 @@ Please report vulnerabilities privately through [GitHub security advisories](htt
 Besides the tunnels, Tailguard makes three kinds of request:
 
 - `www.cloudflare.com/cdn-cgi/trace`, when WireGuard connects and when you open the menu, to show your public IP.
-- `github.com/JosTheDude/tailguard/releases/latest`, at most once a day when you open the menu or Settings, to see if there is a new version. A check that fails is tried again the next time you open them. Turn it off in **Settings > General**.
+- `github.com/JosTheDude/tailguard/releases/latest`, or `releases.atom` there if you get beta updates, at most once a day when you open the menu or Settings, to see if there is a new version. A check that fails is tried again the next time you open them. Turn it off in **Settings > General**.
 - Your Cisco, GlobalProtect or Fortinet server, a GlobalProtect portal's gateway, and the sign-in pages it sends you to, when you choose a server or turn it on.
 
 ## Post-quantum

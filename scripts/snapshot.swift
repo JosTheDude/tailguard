@@ -9,6 +9,12 @@ import SwiftUI
         precondition(Client.newer("0.10.0", than: "0.9.1") == "0.10.0")
         precondition(Client.newer("0.3.0", than: "0.3.0") == nil && Client.newer("0.2.9", than: "0.3.0") == nil && Client.newer(nil, than: "0.3.0") == nil)
         precondition(Client.newer("0.4.0", than: "0.4.0-beta.1") == "0.4.0" && Client.newer("0.3.0", than: "0.4.0-beta.1") == nil)
+        precondition(Client.newer("0.4.0-beta.10", than: "0.4.0-beta.9") != nil && Client.newer("0.4.0-beta.3", than: "0.4.0-beta.3") == nil)
+        precondition(Client.newer("0.4.0-beta.3", than: "0.4.0") == nil && Client.newer("0.4.0-beta.1", than: "0.3.1") != nil)
+        let link = "href=\"https://github.com/JosTheDude/tailguard/releases/tag/v"
+        precondition(Client.newest(inFeed: "\(link)0.3.1\"/> \(link)0.4.0-beta.3\"/> \(link)0.4.0-beta.2\"/> href=&quot;https://github.com/JosTheDude/tailguard/releases/tag/v9.0&quot;") == "0.4.0-beta.3")
+        precondition(Client.newest(inFeed: "\(link)0.4.0-beta.3\"/> \(link)0.4.0\"/>") == "0.4.0" && Client.newest(inFeed: "") == nil)
+        precondition(Client.updateCommand("0.5.0-beta.1", cask: "tailguard").contains("tailguard@beta") && Client.updateCommand("0.5.0", cask: "tailguard").hasSuffix("--cask tailguard"))
         precondition(CiscoServer(typed: "https://VPN.example.edu/x", type: .cisco)?.host == "vpn.example.edu" && CiscoServer(typed: "vpn.example.edu:10443") == nil)
         precondition(CiscoServer(typed: "vpn.example.edu:10443", type: .fortinet)?.host == "vpn.example.edu:10443")
         let old = try! JSONDecoder().decode(CiscoServer.self, from: Data(#"{"host":"vpn.example.edu","groups":[]}"#.utf8)) // saved before 0.5
@@ -78,7 +84,7 @@ import SwiftUI
             client.status = status
             client.helper = .ready
             client.publicIP = "203.0.113.24"
-            client.update = name == "update" ? "9.9.9" : nil
+            client.update = name == "update" ? "0.4.0-beta.10" : nil
             var server = CiscoServer(host: "vpn.example.edu", group: "Students")
             server.groups = ["Staff", "Students"]
             if name == "fortinet" { server = CiscoServer(host: "vpn.example.edu:10443", group: nil, type: .fortinet) }

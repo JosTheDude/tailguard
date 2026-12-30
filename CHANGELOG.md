@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Tailguard can tell you about new betas too, with **Get beta updates** in Settings > General. It starts on if you use a beta.
+- **How to Update** shows the command for how you installed Tailguard.
+
 ## 0.4.0-beta.3 - 2026-12-29
 
 - A setup window walks new users through installing the helper, quitting other VPN apps and picking what to use first. It opens by itself the first time, and from Settings > General.

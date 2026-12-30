@@ -190,7 +190,7 @@ Tailguard checks that each connection really works before it says so.
 
 ## Updating
 
-Tailguard tells you when a new version is out. It never installs one by itself.
+Tailguard tells you when a new version is out. It never installs one by itself. To hear about betas too, turn on **Settings → General → Get beta updates**. It starts on if you use a beta.
 
 ```sh
 brew upgrade --cask JosTheDude/tap/tailguard

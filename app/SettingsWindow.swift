@@ -83,6 +83,7 @@ private struct GeneralPane: View {
     @ObservedObject var client: Client
     @State private var atLogin = SMAppService.mainApp.status == .enabled
     @AppStorage("checkUpdates") private var checkUpdates = true
+    @AppStorage("betaUpdates") private var betaUpdates = Client.betaByDefault
 
     private var updateDetail: String {
         if let update = client.update { return "Version \(update) is available." }
@@ -150,6 +151,13 @@ private struct GeneralPane: View {
                     Text("Asks GitHub at most once a day, when you open Tailguard. Nothing is downloaded or installed.")
                 }
                 .accessibilityLabel("Check for updates automatically")
+                Toggle(isOn: $betaUpdates) {
+                    Text("Get beta updates")
+                    Text("Tells you about betas too. They have new features early, and more bugs.")
+                }
+                .accessibilityLabel("Get beta updates")
+                .disabled(client.checkingUpdate)
+                .onChange(of: betaUpdates) { client.betaUpdatesChanged() }
             }
         }
     }

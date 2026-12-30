@@ -423,27 +423,46 @@ private struct OldReply: Decodable {
 
     static func newer(_ latest: String?, than current: String) -> String? {
         guard let latest else { return nil }
-        let parts = current.split(separator: "-", maxSplits: 1) // a beta such as 0.4.0-beta.1 comes before 0.4.0
-        let order = latest.compare(String(parts[0]), options: .numeric)
-        return order == .orderedDescending || (order == .orderedSame && parts.count > 1) ? latest : nil
+        let new = latest.split(separator: "-", maxSplits: 1).map(String.init), old = current.split(separator: "-", maxSplits: 1).map(String.init)
+        var order = new[0].compare(old[0], options: .numeric)
+        if order == .orderedSame { // a beta such as 0.4.0-beta.1 comes before 0.4.0
+            order = new.count == 2 && old.count == 2 ? new[1].compare(old[1], options: .numeric) : new.count < old.count ? .orderedDescending : .orderedSame
+        }
+        return order == .orderedDescending ? latest : nil
     }
 
-    /// GitHub redirects this address to the newest release, whose tag is the version. Only a check you asked for reports a failure.
+    static func newest(inFeed feed: String) -> String? {
+        feed.matches(of: #/href="https://github\.com/JosTheDude/tailguard/releases/tag/v(\d+(?:\.\d+)+(?:-[0-9A-Za-z.]+)?)"/#)
+            .map { String($0.1) }.reduce(nil) { newer($1, than: $0 ?? "0") ?? $0 }
+    }
+
+    /// The Homebrew cask this was installed from. tailguard@beta gets finished versions too.
+    static var cask: String? {
+        ["tailguard@beta", "tailguard"].first { FileManager.default.fileExists(atPath: "/opt/homebrew/Caskroom/\($0)") }
+    }
+
+    /// Whether to hear about betas, until the user chooses.
+    static let betaByDefault = bundledVersion.contains("-") || cask == "tailguard@beta"
+
+    /// GitHub redirects releases/latest to the newest finished release, whose tag is the version. The feed has betas too,
+    /// and unlike the API has no limit per address, which people behind the same VPN would share.
+    /// Only a check you asked for reports a failure.
     func checkUpdate(asked: Bool = false) {
         guard !checkingUpdate else { return }
         checkingUpdate = true
         if asked { error = nil }
         Task {
             defer { checkingUpdate = false }
-            var request = URLRequest(url: URL(string: "https://github.com/JosTheDude/tailguard/releases/latest")!, timeoutInterval: 15)
-            request.httpMethod = "HEAD"
-            guard let (_, response) = try? await URLSession(configuration: .ephemeral).data(for: request),
+            let betas = UserDefaults.standard.object(forKey: "betaUpdates") as? Bool ?? Self.betaByDefault
+            var request = URLRequest(url: URL(string: "https://github.com/JosTheDude/tailguard/releases\(betas ? ".atom" : "/latest")")!, timeoutInterval: 15)
+            request.httpMethod = betas ? "GET" : "HEAD"
+            guard let (data, response) = try? await URLSession(configuration: .ephemeral).data(for: request),
                   (response as? HTTPURLResponse)?.statusCode == 200, response.url?.host() == "github.com",
-                  let version = response.url?.lastPathComponent.wholeMatch(of: #/v(\d+(?:\.\d+)+)/#)?.1 else {
+                  let latest = betas ? Self.newest(inFeed: String(decoding: data, as: UTF8.self))
+                    : response.url?.lastPathComponent.wholeMatch(of: #/v(\d+(?:\.\d+)+)/#).map({ String($0.1) }) else {
                 if asked { error = "Could not check for updates. GitHub did not answer as expected." }
                 return
             }
-            let latest = String(version)
             update = Self.newer(latest, than: Self.bundledVersion)
             updateChecked = .now
             UserDefaults.standard.set(latest, forKey: "latestVersion")
@@ -451,7 +470,36 @@ private struct OldReply: Decodable {
         }
     }
 
-    func showUpdate() { NSWorkspace.shared.open(URL(string: "https://github.com/JosTheDude/tailguard#updating")!) }
+    /// A beta offered before the switch was turned off should not stay.
+    func betaUpdatesChanged() {
+        update = nil
+        UserDefaults.standard.removeObject(forKey: "latestVersion")
+        checkUpdate(asked: true)
+    }
+
+    static func updateCommand(_ version: String, cask: String) -> String {
+        cask == "tailguard" && version.contains("-") // the regular cask has no betas
+            ? "brew uninstall --cask tailguard && brew install --cask JosTheDude/tap/tailguard@beta"
+            : "brew update && brew upgrade --cask \(cask)"
+    }
+
+    func showUpdate() {
+        guard let update else { return }
+        let page = URL(string: "https://github.com/JosTheDude/tailguard/releases/tag/v\(update)")!
+        guard let cask = Self.cask else { NSWorkspace.shared.open(page); return } // it has the download and the steps
+        let command = Self.updateCommand(update, cask: cask), alert = NSAlert()
+        alert.messageText = "Update to Tailguard \(update)"
+        alert.informativeText = "Run this in Terminal, then open Tailguard and choose Update Helper… if it offers.\n\n\(command)"
+        alert.addButton(withTitle: "Copy Command")
+        alert.addButton(withTitle: "What’s New")
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate(ignoringOtherApps: true)
+        switch alert.runModal() {
+        case .alertFirstButtonReturn: copy(command)
+        case .alertSecondButtonReturn: NSWorkspace.shared.open(page)
+        default: break
+        }
+    }
 
     func importProfiles() {
         let panel = NSOpenPanel()
