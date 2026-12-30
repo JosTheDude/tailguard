@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0-beta.3 - 2026-12-29
 
 - A setup window walks new users through installing the helper, quitting other VPN apps and picking what to use first. It opens by itself the first time, and from Settings > General.
 - Settings has clearer icons, shows the current state at the top and has a Credits page.
