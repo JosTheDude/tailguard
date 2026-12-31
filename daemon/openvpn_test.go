@@ -388,7 +388,17 @@ func TestOpenVPNSession(t *testing.T) {
 		id, _, _ := s.login(t)
 		e.mu.Lock() // busy, as while looking a name up
 		s.tell("client-auth-nt %s", id)
-		time.Sleep(time.Second)
+		for deadline := time.After(20 * time.Second); ; { // an update sent before the server's settings would replace them
+			select {
+			case line := <-s.lines:
+				if !strings.HasPrefix(line, ">CLIENT:ESTABLISHED") {
+					continue
+				}
+			case <-deadline:
+				t.Fatal("not connected")
+			}
+			break
+		}
 		s.tell(`push-update-broad "route 172.20.0.0 255.255.0.0"`)
 		time.Sleep(2 * time.Second)
 		e.mu.Unlock()
