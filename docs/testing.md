@@ -4,7 +4,7 @@ Tested on an Apple silicon MacBook Pro with macOS 26.7.3.
 
 ## Automated
 
-`go test ./daemon` covers profile parsing, the firewall rules (checked by `pfctl`), status logic, redaction and a real WireGuard handshake over loopback. With `TAILSCALED=build/Tailguard.app/Contents/MacOS/tailscaled` it also takes the bundled `tailscaled` as far as a login link, and logs two of them in to stand-in control servers at the same time, looks up a name in the second, and makes it the main one. With `OPENCONNECT=` the bundled `openconnect`, it runs a Cisco session against a stand-in server: refused, accepted and logged off. Both need absolute paths.
+`go test ./daemon` covers profile parsing, the firewall rules (checked by `pfctl`), status logic, redaction and a real WireGuard handshake over loopback. With `TAILSCALED=build/Tailguard.app/Contents/MacOS/tailscaled` it also takes the bundled `tailscaled` as far as a login link, and logs two of them in to stand-in control servers at the same time, looks up a name in the second, and makes it the main one. With `OPENCONNECT=` the bundled `openconnect`, it runs a Cisco session against a stand-in server: refused, accepted and logged off. With `OPENVPN=` the bundled `openvpn`, it runs sessions against a stand-in server. All need absolute paths. `bun test` in `telemetry/` covers what the statistics server accepts.
 
 ## Live, with `sudo scripts/acceptance.sh profile.conf`
 
@@ -56,6 +56,25 @@ These checks ran before anyone had logged in to Tailscale, on a network without 
 | Signing in to a fake Cisco server with a password and a code | Pass |
 | GlobalProtect and Fortinet connect, stay signed in, resume and log off, without a real tunnel (`go test`) | Pass |
 
+## OpenVPN
+
+All with `go test`, the bundled `openvpn` 2.7.10 and a stand-in server on this Mac, over UDP and without a real tunnel.
+
+| Check | Result |
+| --- | --- |
+| Profiles that run programs, use files or plugins, break out of a block or use weak ciphers are refused | Pass |
+| Signs in with a password, and uses only the server's own networks when it also asks for all traffic | Pass |
+| Reconnects, stops cleanly, and quits when the helper's socket closes | Pass |
+| Stops after one wrong password | Pass |
+| Asks the server's question, and opens only an HTTPS sign-in page | Pass |
+| Refuses a server with another name, or with only a client's certificate | Pass |
+
+## Cloudflare WARP
+
+| Check | Result |
+| --- | --- |
+| Against a stand-in for Cloudflare (`go test`): signs up once, takes WireGuard's place and gives it back, handles a refusal and unusable answers, and deletes the registration | Pass |
+
 ## Headscale
 
 | Check | Result |
@@ -89,6 +108,12 @@ One 30-second run with Windscribe up, `tailscaled` waiting for a login and the a
 - [ ] Cisco across sleep, a Wi-Fi change and a dropped WireGuard tunnel
 - [ ] Any other Cisco server, or one with a password
 - [ ] Any real GlobalProtect or Fortinet server
+- [ ] Signing up for WARP with the real Cloudflare, which may refuse, and a real WARP tunnel
+- [ ] OpenVPN as root: the interface, routes and DNS
+- [ ] Any real OpenVPN server, TCP, `tls-auth`, `tls-crypt`, a key with a password, and a fixed challenge
+- [ ] OpenVPN across sleep, a Wi-Fi change, and next to Special and privacy mode
+- [ ] Choosing tools and setup by hand, with VoiceOver and the keyboard. Only snapshots so far
+- [ ] Usage statistics from the app to a deployed server
 - [ ] Split-tunnel WireGuard profiles on a real server
 - [ ] IPv6 leaks, on a network that has IPv6
 - [ ] Approved subnet routes

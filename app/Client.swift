@@ -24,6 +24,10 @@ struct Account: Codable, Hashable {
     }
 }
 
+struct OpenVPNProfile: Codable, Hashable {
+    var name = "", host = "", login = false, challenge = ""
+}
+
 /// Mirrors `Status` in daemon/engine.go.
 struct Status: Codable, Equatable {
     var version = "", state = "off"
@@ -36,12 +40,15 @@ struct Status: Codable, Equatable {
     var lan = false, reconnect = false
     var cisco = false, ciscoUp = false, ciscoIP = "", ciscoError = "", ciscoKept = false, keepCisco = false
     var profiles: [String] = [], active = ""
+    var warp = false, warpActive = false
+    var openvpn = false, openvpnUp = false, openvpnIP = "", openvpnError = ""
+    var openvpnProfiles: [OpenVPNProfile] = [], openvpnActive = "", openvpnURL = "", openvpnQuestion = ""
 
     /// The tailnets that are on beside the main one.
     var extras: [Account] { accounts.filter { $0.on && $0.id != account } }
     var exitName: String { devices.first { $0.id == exitNode }?.name ?? "Unavailable" }
     /// What carries public traffic, or nil when that is the normal connection.
-    var carrier: String? { exitUp ? exitNode : wireguardUp && fullTunnel ? active : nil }
+    var carrier: String? { exitUp ? exitNode : wireguardUp && fullTunnel ? (warpActive ? Tool.warp.title : active) : nil }
 }
 
 private struct Request: Encodable {
@@ -68,6 +75,10 @@ private struct OldReply: Decodable {
     @Published var error: String?
     @Published var publicIP: String?
     @Published var busy = false
+    @Published var succeeded: [String: Int] = [:] // how often each request, or a copy, has worked
+    @Published var savedTools = UserDefaults.standard.stringArray(forKey: "tools") { // nil until the user picks
+        didSet { UserDefaults.standard.set(savedTools, forKey: "tools") }
+    }
     @Published var update = Client.newer(UserDefaults.standard.string(forKey: "latestVersion"), than: Client.bundledVersion)
     @Published var updateChecked = UserDefaults.standard.object(forKey: "updateChecked") as? Date
     @Published var checkingUpdate = false
@@ -77,6 +88,9 @@ private struct OldReply: Decodable {
     private var buffer = Data()
     private var openLogin = false
     private var startingTailscale = false
+    private var openvpnAsked = "" // the last question from the helper, also once it is answered here
+    var importing: [String] = [] // files whose replies are still to come, in order
+    private var importProblems: [String] = []
     private var resuming = false
     private var installing = false
     private var lookup: Task<Void, Never>?
@@ -95,6 +109,8 @@ private struct OldReply: Decodable {
 
     static let bundledVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
     var helperOutdated: Bool { helper == .ready && status.version != Self.bundledVersion }
+    /// A helper too old to understand says nothing but its version, so nothing is known about the tools.
+    var helperUnreadable: Bool { helperOutdated && status.state == "off" }
 
     func connect() {
         guard connection == nil else { return }
@@ -125,6 +141,7 @@ private struct OldReply: Decodable {
         connection = nil
         helper = .connecting
         busy = installing // the reply it was waiting for is not coming
+        importing = []
         log.info("helper connection lost, retrying")
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.connect() }
     }
@@ -155,12 +172,19 @@ private struct OldReply: Decodable {
 
     private func handle(_ reply: Reply) {
         if let s = reply.status {
-            let wasCarrier = status.carrier, wasCisco = status.cisco
+            let wasCarrier = status.carrier, wasCisco = status.cisco, wasURL = status.openvpnURL, wasAsked = openvpnAsked
             status = s
             helper = .ready
+            openvpnAsked = s.openvpnQuestion
+            keepTools()
             if s.carrier != wasCarrier { checkIP() }
             if s.ciscoUp { resuming = false }
             if resuming, wasCisco, !s.cisco { signInCisco() } // the server had ended the session
+            if s.openvpnURL != wasURL { openOpenVPNPage() }
+            if s.openvpnQuestion != wasAsked, !s.openvpnQuestion.isEmpty {
+                // Not on the main queue, which would hold back every reply while the question is open
+                RunLoop.main.perform { MainActor.assumeIsolated { self.askOpenVPN(s.openvpnQuestion) } }
+            }
             if startingTailscale, s.tailscale, s.tailscaleState == "NeedsLogin" { startingTailscale = false; login() }
         }
         // Checked on every reply: if the link already existed, logging in changes nothing and no status follows
@@ -171,7 +195,9 @@ private struct OldReply: Decodable {
         if let text = reply.diagnostics { copy(text) }
         if let done = reply.done {
             busy = false
-            if done != "refresh" && done != "resume" { error = reply.error }
+            if reply.error == nil { succeeded[done, default: 0] += 1 }
+            if done == "import" || done == "openvpn-import" { imported(reply.error) } else if done != "refresh" && done != "resume" { error = reply.error }
+            if done == "openvpn-answer", reply.error != nil { status.openvpnQuestion = openvpnAsked } // still waiting, so it can be answered again
             if done == "cisco-resume", reply.error != nil { resuming = false }
             if done == "pause" { NSApp.terminate(nil) }
         }
@@ -196,11 +222,15 @@ private struct OldReply: Decodable {
         startingTailscale = true
     }
 
+    /// An abandoned login must not open the browser later.
+    func forgetPendingLogin() { (startingTailscale, openLogin) = (false, false) }
+
     func opened() {
         connect()
         send("refresh")
         checkIP()
         loadPresets()
+        if helper == .ready { Telemetry.send(tools: tools.map(\.rawValue)) }
         if UserDefaults.standard.object(forKey: "checkUpdates") as? Bool ?? true,
            updateChecked.map({ Date.now.timeIntervalSince($0) > 86400 }) ?? true { checkUpdate() }
     }
@@ -237,7 +267,7 @@ private struct OldReply: Decodable {
     }
 
     func turnAccount(_ id: String, on: Bool) {
-        openLogin = false // an abandoned login must not open the browser later
+        forgetPendingLogin()
         send("account", value: on, name: id)
     }
 
@@ -356,25 +386,78 @@ private struct OldReply: Decodable {
 
     /// `web` is there for servers that cannot say whether they sign in on a web page, so the user picks.
     private func passwordSession(_ server: CiscoServer, web: (() async throws -> VPNSession?)? = nil) async throws -> VPNSession? {
-        let alert = NSAlert()
-        let user = NSTextField(frame: NSRect(x: 0, y: 32, width: 260, height: 24)), password = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        let user = NSTextField(), password = NSSecureTextField()
         (user.placeholderString, password.placeholderString) = ("Username", "Password")
-        user.nextKeyView = password
-        let fields = NSView(frame: NSRect(x: 0, y: 0, width: 260, height: 56))
-        [user, password].forEach(fields.addSubview)
-        alert.messageText = "Sign in to \(server.host)"
-        alert.informativeText = "Your password goes to this server\(server.kind == .globalprotect ? " and the gateway it picks," : "") and is not saved."
-        alert.accessoryView = fields
-        alert.window.initialFirstResponder = user
-        alert.addButton(withTitle: "Sign In")
-        alert.addButton(withTitle: "Cancel")
-        if web != nil { alert.addButton(withTitle: "Use Web Page (SSO)…") }
-        NSApp.activate(ignoringOtherApps: true)
-        switch alert.runModal() {
+        switch form("Sign in to \(server.host)", "Your password goes to this server\(server.kind == .globalprotect ? " and the gateway it picks," : "") and is not saved.",
+                    [user, password], other: web == nil ? nil : "Use Web Page (SSO)…") {
         case .alertFirstButtonReturn:
             return try await Openconnect.session(Openconnect.arguments(server, user: user.stringValue, field: nil), secret: password.stringValue) { try self.answer($0, $1) }
         case .alertThirdButtonReturn: return try await web?()
         default: return nil
+        }
+    }
+
+    private func form(_ title: String, _ detail: String, _ fields: [NSTextField], other: String? = nil) -> NSApplication.ModalResponse {
+        let alert = NSAlert(), box = NSView(frame: NSRect(x: 0, y: 0, width: 260, height: 32 * fields.count - 8))
+        for (i, field) in fields.enumerated() {
+            field.frame = NSRect(x: 0, y: 32 * (fields.count - 1 - i), width: 260, height: 24)
+            box.addSubview(field)
+            if i > 0 { fields[i - 1].nextKeyView = field }
+        }
+        alert.messageText = title
+        alert.informativeText = detail
+        alert.accessoryView = box
+        alert.window.initialFirstResponder = fields.first
+        alert.addButton(withTitle: "Sign In")
+        alert.addButton(withTitle: "Cancel")
+        if let other { alert.addButton(withTitle: other) }
+        NSApp.activate(ignoringOtherApps: true)
+        return alert.runModal()
+    }
+
+    func setOpenVPN(_ on: Bool) {
+        guard on else { return send("openvpn") }
+        guard let profile = status.openvpnProfiles.first(where: { $0.name == status.openvpnActive }) else { return error = "Import an OpenVPN profile first." }
+        let user = NSTextField(), password = NSSecureTextField(), code = NSSecureTextField()
+        (user.placeholderString, password.placeholderString, code.placeholderString) = ("Username", "Password", profile.challenge)
+        let fields = (profile.login ? [user, password] : []) + (profile.challenge.isEmpty ? [] : [code])
+        if !fields.isEmpty, form("Sign in to \(profile.host)", "What you type goes to this server and is not saved.", fields) != .alertFirstButtonReturn { return }
+        send("openvpn", key: code.stringValue, value: true, name: user.stringValue, config: password.stringValue)
+    }
+
+    /// Only https, because the server chose this address.
+    func openOpenVPNPage() {
+        if let url = URL(string: status.openvpnURL), url.scheme?.lowercased() == "https" { NSWorkspace.shared.open(url) }
+    }
+
+    func askOpenVPN(_ question: String) {
+        guard status.openvpnQuestion == question else { return }
+        let field = NSSecureTextField()
+        let answer = form("Your OpenVPN server asks", question, [field])
+        guard status.openvpnQuestion == question else { return } // it gave up waiting
+        status.openvpnQuestion = "" // or the same question, if it came twice, would be asked twice
+        if answer == .alertFirstButtonReturn { send("openvpn-answer", config: field.stringValue) } else { setOpenVPN(false) }
+    }
+
+    /// Turning it on the first time registers this Mac with Cloudflare, which means accepting its terms.
+    func setWARP(_ on: Bool) {
+        guard on, !status.warp else { return send("warp", value: on) }
+        let alert = NSAlert(), link = NSTextField(labelWithAttributedString: NSAttributedString(string: "Read Cloudflare’s terms", attributes: [
+            .link: URL(string: "https://www.cloudflare.com/application/terms/")!, .font: NSFont.systemFont(ofSize: NSFont.systemFontSize)]))
+        (link.isSelectable, link.allowsEditingTextAttributes) = (true, true) // or the link cannot be clicked
+        link.sizeToFit()
+        alert.messageText = "Set up Cloudflare WARP?"
+        alert.informativeText = "This registers this Mac with Cloudflare, without an account, and connects. Cloudflare then carries your internet traffic, under its terms."
+            + (status.on.contains(.wireguard) ? " WireGuard turns off." : "")
+        alert.accessoryView = link
+        alert.addButton(withTitle: "Accept and Turn On")
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Import WARP Profile…")
+        NSApp.activate(ignoringOtherApps: true)
+        switch alert.runModal() {
+        case .alertFirstButtonReturn: send("warp", value: true)
+        case .alertThirdButtonReturn: importProfiles(.warp)
+        default: break
         }
     }
 
@@ -501,20 +584,43 @@ private struct OldReply: Decodable {
         }
     }
 
-    func importProfiles() {
+    func importProfiles(_ tool: Tool = .wireguard) {
         let panel = NSOpenPanel()
-        panel.allowsMultipleSelection = true
-        panel.message = "Choose WireGuard configs from your VPN provider or your own server."
+        panel.allowsMultipleSelection = tool != .warp
+        panel.message = switch tool {
+        case .warp: "Choose a WireGuard config made for Cloudflare WARP."
+        case .openvpn: "Choose .ovpn files from your work, school or own server."
+        default: "Choose WireGuard configs from your VPN provider or your own server."
+        }
         NSApp.activate(ignoringOtherApps: true)
         guard panel.runModal() == .OK else { return }
+        importProblems = []
         for url in panel.urls {
-            guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size < 16384,
+            guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size < (tool == .openvpn ? 32768 : 16384), // .ovpn files have certificates in them
                   let text = try? String(contentsOf: url, encoding: .utf8) else {
-                error = "\(url.lastPathComponent) is not a WireGuard config."
+                importProblems.append("\(url.lastPathComponent) is not \(tool == .openvpn ? "an OpenVPN" : "a WireGuard") config.")
                 continue
             }
-            send("import", name: url.deletingPathExtension().lastPathComponent, config: text)
+            if connection != nil { importing.append(panel.urls.count > 1 ? url.lastPathComponent : "") }
+            send(tool == .openvpn ? "openvpn-import" : "import", name: Self.profileName(url, tool), config: text)
         }
+        if !importProblems.isEmpty { error = importProblems.joined(separator: "\n") }
+    }
+
+    /// The reply for one file. Problems with the others stay in view.
+    func imported(_ problem: String?) {
+        let file = importing.isEmpty ? "" : importing.removeFirst()
+        if let problem { importProblems.append(file.isEmpty ? problem : "\(file): \(problem)") }
+        busy = !importing.isEmpty
+        error = importProblems.isEmpty ? nil : importProblems.joined(separator: "\n")
+    }
+
+    /// The file's name in the characters the helper takes. OpenVPN's are often called user@server.
+    static func profileName(_ file: URL, _ tool: Tool) -> String {
+        if tool == .warp { return tool.title }
+        let name = file.deletingPathExtension().lastPathComponent.precomposedStringWithCanonicalMapping.replacing(#/[^\p{L}\p{N} ._()\-]+/#, with: "-").drop { !$0.isLetter && !$0.isNumber }
+        if tool == .wireguard, name == Tool.warp.title { return "\(name) (WireGuard)" } // the helper keeps WARP under that name
+        return name.isEmpty ? "Profile" : String(name.prefix(64))
     }
 
     /// Also repairs a helper that is not responding, since installing again keeps profiles and login.
@@ -530,7 +636,7 @@ private struct OldReply: Decodable {
     func uninstallHelper() {
         let alert = NSAlert()
         alert.messageText = "Uninstall the helper?"
-        alert.informativeText = "This deletes your imported WireGuard profiles and logs this Mac out of every tailnet. To update the helper, use Update Helper… instead."
+        alert.informativeText = "This deletes your imported WireGuard, WARP and OpenVPN profiles and logs this Mac out of every tailnet. To update the helper, use Update Helper… instead."
         alert.alertStyle = .warning
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Uninstall").hasDestructiveAction = true
@@ -572,5 +678,6 @@ private struct OldReply: Decodable {
     func copy(_ text: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
+        succeeded["copy", default: 0] += 1
     }
 }

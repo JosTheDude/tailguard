@@ -4,7 +4,7 @@
 
 <h1 align="center">Tailguard - The macOS Multi-VPN Router</h1>
 
-<p align="center">Connect to WireGuard, Tailscale and a Cisco, GlobalProtect or Fortinet VPN at the same time, from one low-usage menu bar app.</p>
+<p align="center">Pick the tools you use: WireGuard, Cloudflare WARP, Tailscale, OpenVPN, and Cisco, GlobalProtect or Fortinet. Run them side by side from one low-usage menu bar app.</p>
 <p align="center">Deal with multiple tailnets? Tailguard lets you manage and connect to all of them <i>at the same time!</i></p>
 
 <p align="center">
@@ -27,9 +27,10 @@
 
 VPN apps fight each other. Turn one on and another stops working. For people who juggle multi-VPN setups for work, privacy, and personal life - it becomes impossible to maintain. Tailguard fixes this by running VPNs concurrently, so each one handles only its own traffic.
 
-- **Browse privately.** Your internet traffic goes through any WireGuard VPN, or through one of your own Tailscale devices.
+- **Only what you use.** Choose your tools, and the app shows just those.
+- **Browse privately.** Your internet traffic goes through any WireGuard VPN, Cloudflare WARP (in beta), or one of your own Tailscale devices.
 - **Reach your devices.** Everything on your Tailscale network (your tailnet) keeps working, by name and by address.
-- **Reach work & school networks.** At work, school or anywhere else, only traffic for that network goes through its VPN: Cisco, or GlobalProtect and Fortinet (both in beta).
+- **Reach work & school networks.** At work, school or anywhere else, only traffic for that network goes through its VPN: Cisco, or GlobalProtect, Fortinet and OpenVPN (all in beta).
 - **Stay covered.** Turn on privacy mode, and if your VPN drops, your internet traffic is blocked instead of leaking.
 - **Free & open source.** Built by Barnav, so you can inspect the code, fork, or request whatever you need.
 
@@ -43,12 +44,15 @@ brew install --cask JosTheDude/tap/tailguard
 
 Then open Tailguard and:
 
-1. Quit your other VPN apps, including Tailscale, and stop them opening at login.
-2. Click the shield in the menu bar and choose **Install Helper…**.
-3. Turn on what you use:
-   - **WireGuard:** choose **Import Profile…** and pick the `.conf` file from your VPN provider.
-   - **Tailscale:** choose **Log In…**.
-   - **Special** (Cisco, Fortinet, etc.): pick or type your server, then sign in.
+1. Choose your tools.
+2. Install the helper, and quit your other VPN apps, including Tailscale. Stop them opening at login too.
+3. Set up each tool, or skip it for now:
+   - **WireGuard:** import the `.conf` file from your VPN provider.
+   - **Cloudflare WARP:** accept Cloudflare's terms.
+   - **Tailscale:** log in with your browser.
+   - **Special** (Cisco, Fortinet, etc.): type your server.
+   - **OpenVPN:** import the `.ovpn` file from your work, school or own server.
+4. Click the shield in the menu bar to turn them on and off.
 
 <details>
 <summary><b>Install without Homebrew</b></summary>
@@ -94,17 +98,31 @@ cd tailguard
 
 ## Using it
 
+### Your tools
+
+The panel and Settings show only the tools you chose. Change them in **Settings → Tools**, or from **Tools** in the panel. Removing one turns it off and keeps its profiles and logins. A tool that is on is always shown.
+
 ### WireGuard
 
 Most VPN providers let you download a WireGuard config, for example [Windscribe](https://windscribe.com/getconfig/wireguard). Import as many as you like and switch between them.
 
 Some configs, often ones for a home or office, only cover certain networks. Those work too, but they don't carry the rest of your internet traffic, so privacy mode can't use them. Tailguard needs a config with one server (`[Peer]`) and IPv4 addresses.
 
+### Cloudflare WARP
+
+In beta. [WARP](https://one.one.one.one) is Cloudflare's free VPN. It hides your traffic from the network you're on, but websites may still see roughly where you are. It takes WireGuard's place, so turning one on turns the other off. Privacy mode covers both.
+
+The first time you turn it on, Tailguard asks you to accept [Cloudflare's terms](https://www.cloudflare.com/application/terms/) and registers this Mac, without an account.
+
+- **Cloudflare may refuse.** It has no official way for other apps to sign up. Tailguard says that it is Tailguard, and Cloudflare limits apps that aren't its own. If it says no, try later or import a WireGuard config made for WARP with **Import…** in **Settings → Cloudflare WARP**.
+- **Removing it.** Deleting it in **Settings → Cloudflare WARP** also asks Cloudflare to delete the registration.
+- **Not for work accounts.** Cloudflare Zero Trust doesn't work.
+
 ### Exit nodes
 
 An exit node is a device in your tailnet that your internet traffic can go through, such as a computer at home. If you have one, pick it in the panel's **Exit node** menu.
 
-It takes the place of a WireGuard VPN, so turning one on turns the other off. Privacy mode covers both, and your local network still works.
+It takes the place of WireGuard or WARP, so turning one on turns the other off. Privacy mode covers all of them, and your local network still works.
 
 ### Several tailnets
 
@@ -121,7 +139,7 @@ Removing a tailnet only deletes this Mac's login. Delete the device in that tail
 
 ### Special (Cisco, Fortinet, etc.)
 
-One of these can be on at a time, next to WireGuard and Tailscale. Choose its type under **Other Server**:
+One of these can be on at a time, next to your other tools. Choose its type under **Other Server**:
 
 - **Cisco** Secure Client (AnyConnect).
 - **GlobalProtect** (Palo Alto), in beta.
@@ -154,9 +172,25 @@ They are kept in `~/Library/Application Support/Tailguard/presets.json`. It hold
 
 </details>
 
+### OpenVPN
+
+In beta. Import the `.ovpn` file you were given, then turn OpenVPN on. It runs next to your other tools, including Special. If your server wants a password, a code or a sign-in page, Tailguard asks or opens it in your browser. Passwords and codes are not saved.
+
+Only traffic for the server's own networks goes through it. Some profiles don't work:
+
+- Ones that need other files. Everything has to be inside the `.ovpn` file, which can be up to 32 KB.
+- Ones that only carry all your traffic, as most from consumer VPN providers do. For those, use the provider's WireGuard config.
+- Ones that need IPv6, TAP, a proxy, real compression or an old cipher such as Blowfish.
+- Networks that use the same addresses as Tailscale (`100.64.0.0/10`).
+
+If a profile lists several server names, only the first one that can be looked up is used.
+
+> [!NOTE]
+> OpenVPN has only been tested against a stand-in server, not a real one.
+
 ### Privacy mode
 
-Turn it on in **Settings**. Whenever neither WireGuard nor an exit node is working, your internet traffic is blocked. Your tailnet, other VPN and, unless you turn it off, your local network stay reachable.
+Turn it on in **Settings**. Whenever none of WireGuard, WARP and an exit node is working, your internet traffic is blocked. Your tailnet, other VPNs and, unless you turn it off, your local network stay reachable.
 
 Hotel and café sign-in pages can't load in privacy mode. Turn it off, sign in, and turn it back on.
 
@@ -164,10 +198,10 @@ Hotel and café sign-in pages can't load in privacy mode. Turn it off, sign in, 
 
 | Icon says | Meaning |
 | --- | --- |
-| Connected | WireGuard and Tailscale are both working, or an exit node is carrying your internet traffic |
-| Partly connected | Only some of it is on, or something needs attention |
+| Connected | Everything you turned on works. The panel says where your internet traffic goes |
+| Partly connected | Something you turned on isn't working or needs attention |
 | Connecting… | Starting, or trying again |
-| Blocked | Privacy mode is blocking internet traffic because your VPN is down |
+| Blocked | Privacy mode is blocking internet traffic because no VPN is carrying it |
 | Off | Nothing is on, and your network is untouched |
 
 Tailguard checks that each connection really works before it says so.
@@ -178,13 +212,22 @@ Tailguard checks that each connection really works before it says so.
 | --- | --- | --- |
 | Privacy mode | Off | Blocks internet traffic when your VPN is down |
 | Allow local network in privacy mode | On | Keeps printers, AirDrop and your router reachable |
-| Reconnect automatically | On | Brings WireGuard back after sleep, network changes and failures |
+| Reconnect automatically | On | Brings WireGuard or WARP back after sleep, network changes and failures |
 | Open at login | Off | Starts Tailguard with your Mac |
 | Check for updates automatically | On | Asks GitHub for the newest version, at most once a day |
+| Share usage statistics | On | Counts versions and tools, without identifying you. [More](#usage-statistics) |
 | Use several tailnets at once (beta) | Off | Stays connected to more than one tailnet |
 | Stay signed in when turned off | Off | Turns the other VPN back on without a new sign-in |
 
 **Quit** turns everything off and puts your network back. If the app crashes, your connections and the block stay up.
+
+## Usage statistics
+
+Once a day at most, when you open the menu or Settings, Tailguard sends its version, your macOS version (just the main number, such as 26) and the names of the tools you chose. This shows what people use and what to fix first.
+
+It never sends an ID, addresses, server or profile names, errors, or what you do online. Like any server, ours has to see the address a report comes from, but it doesn't store it.
+
+Tailguard tells you about this, with a switch and the exact text it sends, before sending anything. You can turn it off at any time in **Settings → General → Share usage statistics**. The [server's code](telemetry) is here too. A build with an empty `TailguardStatsURL` in `Resources/Info.plist` sends nothing.
 
 ## Updating
 
@@ -198,9 +241,9 @@ Without Homebrew, download the new zip and replace the app. Either way, quit and
 
 ## How it works
 
-The app you see is only the controls. A small helper runs in the background, starts each connection, and tells macOS which traffic goes where: your devices' addresses to Tailscale, private network addresses to their VPN, and the rest to WireGuard or your exit node.
+The app you see is only the controls. A small helper runs in the background, starts each connection, and tells macOS which traffic goes where: your devices' addresses to Tailscale, private network addresses to their VPN, and the rest to WireGuard, WARP or your exit node.
 
-Tailscale, Cisco, GlobalProtect and Fortinet connections use the open source [Tailscale](https://github.com/tailscale/tailscale) and [openconnect](https://www.infradead.org/openconnect/) programs, unmodified, and WireGuard uses its official [Go version](https://git.zx2c4.com/wireguard-go/about/). Your saved network settings are never changed.
+Tailscale, OpenVPN, Cisco, GlobalProtect and Fortinet connections use the open source [Tailscale](https://github.com/tailscale/tailscale), [OpenVPN](https://github.com/OpenVPN/openvpn) and [openconnect](https://www.infradead.org/openconnect/) programs, unmodified. WireGuard and WARP use WireGuard's official [Go version](https://git.zx2c4.com/wireguard-go/about/). Your saved network settings are never changed.
 
 [docs/architecture.md](docs/architecture.md) has the technical details.
 
@@ -211,12 +254,13 @@ Tailscale, Cisco, GlobalProtect and Fortinet connections use the open source [Ta
 ## Uninstall
 
 1. If you saved a VPN login, forget it with the key button in **Settings → Special**.
-2. Choose **Settings → Helper → Uninstall…**. This removes the helper, your WireGuard profiles and this Mac's tailnet logins.
-3. Delete the app, and delete this Mac in each tailnet's admin console ([Tailscale's](https://login.tailscale.com/admin/machines)).
+2. If you use WARP, delete it in **Settings → Cloudflare WARP**, or its registration stays at Cloudflare.
+3. Choose **Settings → Helper → Uninstall…**. This removes the helper, your WireGuard, WARP and OpenVPN profiles and this Mac's tailnet logins.
+4. Delete the app, and delete this Mac in each tailnet's admin console ([Tailscale's](https://login.tailscale.com/admin/machines)).
 
 Your saved VPN servers stay in `~/Library/Application Support/Tailguard`.
 
-If you're stuck without a network, run this in Terminal to do step 2:
+If you're stuck without a network, run this in Terminal to do step 3:
 
 ```sh
 sudo "/Library/Application Support/Tailguard/tailguardd" uninstall
@@ -224,6 +268,6 @@ sudo "/Library/Application Support/Tailguard/tailguardd" uninstall
 
 ## License
 
-[MIT](LICENSE). Built apps include the licences of everything they bundle.
+[MIT](LICENSE). Built apps include the licences of everything they bundle. OpenVPN is a separate program under the GPLv2, and its source is attached to every release that has it.
 
-Tailguard is an independent project. It is not affiliated with or endorsed by Tailscale Inc., Windscribe Limited, Cisco Systems, Palo Alto Networks or Fortinet, whose names are used only to say what it works with.
+Tailguard is an independent project. It is not affiliated with or endorsed by Tailscale Inc., Windscribe Limited, Cloudflare, OpenVPN Inc., Cisco Systems, Palo Alto Networks or Fortinet, whose names are used only to say what it works with.

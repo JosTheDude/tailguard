@@ -115,6 +115,8 @@ func setDNS(servers []netip.Addr, domains []string) error {
 
 func clearDNS() { runIn("remove "+dnsKey+"\nquit\n", "/usr/sbin/scutil") }
 
+var dnsServers = []string{"1.1.1.1:53", "9.9.9.9:53"} // a variable for tests
+
 // resolveEndpoint looks the VPN server up outside the tunnel, because normal DNS is blocked until it is up.
 func resolveEndpoint(host string) (netip.Addr, error) {
 	if a, err := netip.ParseAddr(host); err == nil {
@@ -124,7 +126,7 @@ func resolveEndpoint(host string) (netip.Addr, error) {
 		return a, nil
 	}
 	var last error
-	for _, server := range []string{"1.1.1.1:53", "9.9.9.9:53"} {
+	for _, server := range dnsServers {
 		r := net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, network, server)
 		}}
@@ -144,6 +146,8 @@ var (
 	reTail = regexp.MustCompile(`(?i)\b(?:[a-z0-9-]+\.)+ts\.net\b`)
 	keepV6 = netip.MustParsePrefix("2000::/3")
 	cgnat  = netip.MustParsePrefix("100.64.0.0/10")
+
+	magicDNS = netip.MustParseAddr("100.100.100.100")
 )
 
 // redact strips what identifies a person or network: public addresses, MACs, tailnet addresses and names.

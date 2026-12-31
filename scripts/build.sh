@@ -23,6 +23,9 @@ swiftc -O -parse-as-library -swift-version 5 -target arm64-apple-macos14 app/*.s
 
 ./scripts/openconnect.sh
 cp .cache/openconnect "$APP/Contents/MacOS/"
+./scripts/openvpn.sh
+cp .cache/openvpn "$APP/Contents/MacOS/"
+cp .cache/openvpn-*.tar.gz build/ # its licence wants the source to go out with every release
 
 cp Resources/Info.plist "$APP/Contents/"
 cp Resources/AppIcon.icns LICENSE "$APP/Contents/Resources/"
@@ -35,8 +38,8 @@ cp Resources/AppIcon.icns LICENSE "$APP/Contents/Resources/"
     [ -n "$text" ] || { echo "no licence found for $mod" >&2; exit 1; }
     printf '==== %s %s ====\n\n%s\n\n' "$mod" "$ver" "$text"
 done > "$APP/Contents/Resources/ThirdPartyLicenses.txt"
-cat .cache/licenses.txt >> "$APP/Contents/Resources/ThirdPartyLicenses.txt"
-for bin in tailguardd tailscaled openconnect; do
+cat .cache/licenses.txt .cache/openvpn-licenses.txt >> "$APP/Contents/Resources/ThirdPartyLicenses.txt"
+for bin in tailguardd tailscaled openconnect openvpn; do
     codesign --force --sign "${SIGN_IDENTITY:--}" --options runtime "$APP/Contents/MacOS/$bin"
 done
 codesign --force --sign "${SIGN_IDENTITY:--}" --options runtime "$APP"

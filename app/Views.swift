@@ -21,19 +21,20 @@ extension Status {
     }
     var detail: String {
         if !privacyError.isEmpty { return "Privacy mode is not working: \(privacyError)." }
+        let vpn = warpActive ? "WARP" : "WireGuard", down = down.map { $0 == .warp ? "WARP" : $0 == .special ? "Your \($0.title) VPN" : $0.title }
         switch state {
         case "connected" where exitUp: return privacyActive ? "Public traffic can only leave through \(exitName)." : "Public traffic leaves through \(exitName). Privacy mode is off."
+        case "connected" where wireguardUp && fullTunnel: return privacyActive ? "Public traffic can only leave through \(vpn)." : "Public traffic leaves through \(vpn). Privacy mode is off."
+        case "connected": return "Everything you turned on works. Public traffic uses your normal connection."
         case "blocked" where !exitNode.isEmpty: return "Privacy mode is blocking public traffic because the exit node is not working."
-        case "partial" where !exitNode.isEmpty: return "The exit node is not working, so public traffic may fail or use your normal connection."
-        case "connected" where !fullTunnel: return "Both tunnels are up. This profile only carries its own networks, so public traffic uses your normal connection."
-        case "connected": return privacyActive ? "Public traffic can only leave through WireGuard." : "Both tunnels are up. Privacy mode is off."
         case "blocked" where wireguardUp && !fullTunnel: return "Privacy mode is blocking public traffic because this profile does not carry it."
-        case "reconnecting": return privacyActive ? "Public traffic is blocked until WireGuard is up." : "Public traffic may use your normal connection."
-        case "blocked": return "Privacy mode is blocking public traffic because WireGuard is not up."
-        case "partial" where cisco && !wireguard && !tailscale: return "WireGuard and Tailscale are off. Public traffic uses your normal connection."
-        case "partial" where tailscaleState == "Running" && extras.contains { $0.state != "Running" }: return "Not every tailnet is up. See below."
-        case "partial": return wireguardUp ? "WireGuard is up. The tailnet is not." : tailscaleState == "Running"
-            ? "The tailnet is up. Public traffic uses your normal connection." : "Something needs your attention below."
+        case "blocked": return "Privacy mode is blocking public traffic because \(wireguard ? "\(vpn) is not up" : "nothing is on to carry it")."
+        case "reconnecting" where !wireguard || wireguardUp: return "Starting \(down.formatted(.list(type: .and)))."
+        case "reconnecting": return privacyActive ? "Public traffic is blocked until \(vpn) is up." : "Public traffic may use your normal connection."
+        case "partial" where !exitNode.isEmpty && !exitUp: return "The exit node is not working, so public traffic may fail or use your normal connection."
+        case "partial" where down.isEmpty && extras.contains { $0.state != "Running" }: return "Not every tailnet is up. See below."
+        case "partial" where !down.isEmpty: return "\(down.formatted(.list(type: .and))) \(down.count == 1 ? "is" : "are") not up. See below."
+        case "partial": return "Something needs your attention below."
         default: return "Your network is untouched."
         }
     }
@@ -49,6 +50,8 @@ extension Status {
 
 struct Popover: View {
     @ObservedObject var client: Client
+    @AppStorage(Telemetry.noticedKey) private var noticed = false
+    @AppStorage(Telemetry.key) private var share = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -63,12 +66,21 @@ struct Popover: View {
                 if client.helper == .connecting {
                     Button("Reinstall Helper…") { client.helperCommand("install") }.disabled(client.busy)
                 }
-                Divider()
-                WireGuardSection(client: client)
-                Divider()
-                TailscaleSection(client: client)
-                Divider()
-                CiscoSection(client: client)
+                if client.helper == .ready && !client.helperOutdated && !noticed && share && Telemetry.isOffered { StatsNotice(tools: client.tools) }
+                if !client.helperUnreadable { // its switches could not work
+                    ForEach(client.tools) { tool in
+                        Divider()
+                        switch tool {
+                        case .wireguard: WireGuardSection(client: client)
+                        case .warp: WARPSection(client: client)
+                        case .tailscale: TailscaleSection(client: client)
+                        case .openvpn: OpenVPNSection(client: client)
+                        case .special: CiscoSection(client: client)
+                        }
+                    }
+                    Divider()
+                    ToolsRow(client: client)
+                }
             }
             if let error = client.error {
                 Label(error, systemImage: "exclamationmark.triangle").font(.callout).fixedSize(horizontal: false, vertical: true)
@@ -93,13 +105,14 @@ struct Header: View {
     @ObservedObject var client: Client
     var body: some View {
         let s = client.status, ready = client.helper == .ready
+        let unknown = client.helperUnreadable
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: ready ? s.symbol : "shield.slash").font(.title2).foregroundStyle(ready ? s.tint : .secondary)
                 .frame(width: 26).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(ready ? s.title : "Waiting for the helper…").font(.headline)
+                Text(unknown ? "The helper is out of date" : ready ? s.title : "Waiting for the helper…").font(.headline)
                 if ready {
-                    Text(s.detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Text(unknown ? "Update the helper to see your connections." : s.detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 if ready && s.state == "blocked" {
                     Button("Turn Off Privacy Mode") { client.set("privacy", false) }.padding(.top, 4)
@@ -111,16 +124,37 @@ struct Header: View {
     }
 }
 
+/// The way back to the choice of tools.
+struct ToolsRow: View {
+    @ObservedObject var client: Client
+    private var others: [Tool] { Tool.allCases.filter { !client.tools.contains($0) } }
+    var body: some View {
+        Button { client.openSettings(.tools) } label: {
+            HStack(spacing: 6) {
+                Text(client.tools.isEmpty ? "Choose your tools" : "Tools").foregroundStyle(client.tools.isEmpty ? .primary : .secondary)
+                Spacer()
+                HStack(spacing: 4) { ForEach(others) { Tile(pane: $0.pane, size: 16).opacity(0.6) } }
+                Text("Edit")
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            }
+            .font(.callout).contentShape(.rect)
+        }
+        .buttonStyle(Springy()).accessibilityLabel("Choose your tools")
+    }
+}
+
 struct Row: View {
     let title: String
-    let key: String
+    var beta = false
     let value: Bool
     @ObservedObject var client: Client
+    let set: (Bool) -> Void
     var body: some View {
-        HStack {
+        HStack(spacing: 6) {
             Text(title)
+            if beta { BetaPill() }
             Spacer()
-            Toggle(title, isOn: Binding(get: { value }, set: { client.set(key, $0) }))
+            Toggle(title, isOn: Binding(get: { value }, set: set))
                 .toggleStyle(.switch).labelsHidden().controlSize(.small)
         }
         .disabled(client.helper != .ready)
@@ -152,16 +186,17 @@ struct Fact: View {
 struct WireGuardSection: View {
     @ObservedObject var client: Client
     var body: some View {
-        let s = client.status
+        let s = client.status, on = s.on.contains(.wireguard)
         VStack(alignment: .leading, spacing: 8) {
-            Row(title: "WireGuard", key: "wireguard", value: s.wireguard, client: client).font(.headline)
+            Row(title: "WireGuard", value: on, client: client) { client.set("wireguard", $0) }.font(.headline)
+                .disabled(s.profiles.isEmpty && !on)
             if s.profiles.isEmpty {
                 Button("Import Profile…") { client.importProfiles() }.disabled(client.helper != .ready)
             } else {
                 HStack {
                     Text("Location").foregroundStyle(.secondary)
                     Spacer()
-                    Menu(s.active.isEmpty ? "Choose…" : s.active) {
+                    Menu(s.active.isEmpty ? "Choose…" : s.active.shortened) {
                         ForEach(s.profiles, id: \.self) { name in
                             Button(name) { client.send("profile", name: name) }
                         }
@@ -173,12 +208,83 @@ struct WireGuardSection: View {
                 }
                 .font(.callout)
             }
-            if !s.wireguard && s.fullTunnel && !s.exitNode.isEmpty {
-                Text("Turning this on turns off the exit node.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Carrier(client: client, on: on, other: .warp)
+        }
+    }
+}
+
+/// What WireGuard and WARP have in common: only one of them, or an exit node, carries public traffic.
+struct Carrier: View {
+    @ObservedObject var client: Client
+    let on: Bool, other: Tool
+    var body: some View {
+        let s = client.status
+        Group {
+            if !on && s.on.contains(other) {
+                Text("Turning this on turns off \(other == .warp ? "WARP" : other.title).").foregroundStyle(.secondary)
+            } else if !on && !s.exitNode.isEmpty && (s.fullTunnel || other == .wireguard) {
+                Text("Turning this on turns off the exit node.").foregroundStyle(.secondary)
             }
-            if s.wireguardUp && s.fullTunnel { Fact(label: "Public IP", value: client.publicIP ?? "Checking…") }
-            if s.wireguard && !s.wireguardError.isEmpty {
-                Text(s.wireguardError.sentence).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if on && s.wireguardUp && s.fullTunnel { Fact(label: "Public IP", value: client.publicIP ?? "Checking…") }
+            if on && !s.wireguardError.isEmpty { Text(s.wireguardError.sentence).foregroundStyle(.secondary) }
+        }
+        .font(.callout).fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+struct WARPSection: View {
+    @ObservedObject var client: Client
+    var body: some View {
+        let on = client.status.on.contains(.warp)
+        VStack(alignment: .leading, spacing: 8) {
+            Row(title: "Cloudflare WARP", beta: true, value: on, client: client) { client.setWARP($0) }.font(.headline)
+            Carrier(client: client, on: on, other: .wireguard)
+        }
+    }
+}
+
+struct OpenVPNSection: View {
+    @ObservedObject var client: Client
+    var body: some View {
+        let s = client.status
+        VStack(alignment: .leading, spacing: 8) {
+            Row(title: "OpenVPN", beta: true, value: s.openvpn, client: client) { client.setOpenVPN($0) }.font(.headline)
+            if s.openvpnProfiles.isEmpty {
+                Button("Import Profile…") { client.importProfiles(.openvpn) }.disabled(client.helper != .ready)
+            } else {
+                HStack {
+                    Text("Profile").foregroundStyle(.secondary)
+                    Spacer()
+                    Menu(s.openvpnActive.isEmpty ? "Choose…" : s.openvpnActive.shortened) {
+                        ForEach(s.openvpnProfiles, id: \.name) { p in Button(p.name) { client.send("openvpn-profile", name: p.name) } }
+                        Divider()
+                        Button("Import Profile…") { client.importProfiles(.openvpn) }
+                        Button("Manage Profiles…") { client.openSettings(.openvpn) }
+                    }
+                    .fixedSize()
+                }
+                .font(.callout)
+            }
+            if !s.openvpnQuestion.isEmpty {
+                HStack {
+                    Text("The server has a question for you.").foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Button("Answer…") { client.askOpenVPN(s.openvpnQuestion) }.controlSize(.small)
+                }
+                .font(.callout)
+            } else if s.openvpnUp {
+                Fact(label: "VPN IP", value: s.openvpnIP)
+            } else if !s.openvpnURL.isEmpty {
+                HStack {
+                    Text("Sign in on the page in your browser.").foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Button("Open Again") { client.openOpenVPNPage() }.controlSize(.small)
+                }
+                .font(.callout)
+            } else if !s.openvpnError.isEmpty {
+                Text(s.openvpnError.sentence).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            } else if s.openvpn {
+                Text("Connecting…").font(.callout).foregroundStyle(.secondary)
             }
         }
     }
@@ -186,13 +292,11 @@ struct WireGuardSection: View {
 
 struct TailscaleSection: View {
     @ObservedObject var client: Client
-    /// A menu's title does not truncate itself, and a long email address would not fit the panel.
-    private func short(_ s: String) -> String { s.count > 28 ? "\(s.prefix(14))…\(s.suffix(13))" : s }
     @AppStorage("showDevices") private var showDevices = false
     var body: some View {
         let s = client.status
         VStack(alignment: .leading, spacing: 8) {
-            Row(title: "Tailscale", key: "tailscale", value: s.tailscale, client: client).font(.headline)
+            Row(title: "Tailscale", value: s.tailscale, client: client) { client.set("tailscale", $0) }.font(.headline)
             if !s.tailscaleError.isEmpty {
                 Text(s.tailscaleError.sentence).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
@@ -200,7 +304,7 @@ struct TailscaleSection: View {
                 HStack {
                     Text(s.extras.isEmpty ? "Tailnet" : "Tailnets").foregroundStyle(.secondary)
                     Spacer()
-                    Menu(s.extras.isEmpty ? short(s.accounts.first { $0.id == s.account }?.name ?? "Choose…") : "\(s.extras.count + 1) on") {
+                    Menu(s.extras.isEmpty ? (s.accounts.first { $0.id == s.account }?.name ?? "Choose…").shortened : "\(s.extras.count + 1) on") {
                         ForEach(s.accounts.filter { !$0.login.isEmpty }, id: \.id) { a in
                             Toggle(a.title, isOn: Binding(get: { a.on }, set: { client.turnAccount(a.id, on: $0) }))
                                 .disabled(a.on && s.extras.isEmpty) // the last one goes off with Tailscale itself
@@ -232,9 +336,9 @@ struct TailscaleSection: View {
                     HStack {
                         Text("Exit node").foregroundStyle(.secondary)
                         Spacer()
-                        Menu(s.exitNode.isEmpty ? "None" : short(s.exitName)) {
+                        Menu(s.exitNode.isEmpty ? "None" : s.exitName.shortened) {
                             Button("None") { client.send("exit") }
-                            Section("Carries public traffic instead of WireGuard") {
+                            Section("Carries public traffic instead of \(s.warpActive ? "WARP" : "WireGuard")") {
                                 ForEach(s.devices.filter(\.exit), id: \.self) { d in
                                     Button(d.online ? d.name : "\(d.name) (offline)") { client.send("exit", name: d.id) }.disabled(!d.online)
                                 }
@@ -452,5 +556,7 @@ struct PizzaSlice: Shape {
 }
 
 extension String {
+    /// A menu's title does not truncate itself, and a long email address would not fit the panel.
+    var shortened: String { count > 28 ? "\(prefix(14))…\(suffix(13))" : self }
     var sentence: String { prefix(1).uppercased() + dropFirst() + (hasSuffix(".") ? "" : ".") }
 }

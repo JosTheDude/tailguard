@@ -9,7 +9,7 @@ body:
 
         Found a security problem, or traffic getting past privacy mode? [Report it privately](https://github.com/JosTheDude/tailguard/security/advisories/new) instead.
 
-        **Stuck without internet?** Choose **Settings → Helper → Reset**, or run `sudo "/Library/Application Support/Tailguard/tailguardd" uninstall` in Terminal. That one also deletes your WireGuard profiles and tailnet logins.
+        **Stuck without internet?** Choose **Settings → Helper → Reset**, or run `sudo "/Library/Application Support/Tailguard/tailguardd" uninstall` in Terminal. That one also deletes your VPN profiles and tailnet logins.
   - type: dropdown
     id: area
     attributes:
@@ -17,12 +17,14 @@ body:
       multiple: true
       options:
         - WireGuard
+        - Cloudflare WARP (beta)
         - Tailscale
         - Several tailnets at once (beta)
         - Exit nodes
         - Cisco
         - GlobalProtect (beta)
         - Fortinet (beta)
+        - OpenVPN (beta)
         - Privacy mode
         - Installing, updating or the helper
         - Something else

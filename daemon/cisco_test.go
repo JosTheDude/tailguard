@@ -42,7 +42,21 @@ func TestParseCisco(t *testing.T) {
 		wide[fmt.Sprintf("CISCO_SPLIT_INC_%d_ADDR", i)] = fmt.Sprintf("%d.0.0.0", 20+i)
 		wide[fmt.Sprintf("CISCO_SPLIT_INC_%d_MASKLEN", i)] = "8"
 	}
+	many := map[string]string{"CISCO_SPLIT_INC": "501"}
+	for i := range 501 {
+		many[fmt.Sprintf("CISCO_SPLIT_INC_%d_ADDR", i)] = fmt.Sprintf("10.0.%d.%d", i/256, i%256)
+		many[fmt.Sprintf("CISCO_SPLIT_INC_%d_MASKLEN", i)] = "32"
+	}
+	domains := ""
+	for i := range 501 {
+		domains += fmt.Sprintf("x%d.example.org,", i)
+	}
 	for name, change := range map[string]map[string]string{
+		"too many routes":  many,
+		"too many domains": {"CISCO_SPLIT_DNS": domains},
+		"leading zero":     {"CISCO_SPLIT_INC_0_ADDR": "0.100.64.0", "CISCO_SPLIT_INC_0_MASKLEN": "18"},
+		"leading zero dns": {"INTERNAL_IP4_DNS": "0.100.100.100"},
+		"MagicDNS address": {"INTERNAL_IP4_ADDRESS": "100.100.100.100"},
 		"no split routes":  {"CISCO_SPLIT_INC": ""},
 		"default route":    {"CISCO_SPLIT_INC_0_ADDR": "0.0.0.0", "CISCO_SPLIT_INC_0_MASKLEN": "0"},
 		"half route":       {"CISCO_SPLIT_INC_0_ADDR": "128.0.0.0", "CISCO_SPLIT_INC_0_MASKLEN": "1"},
@@ -318,5 +332,25 @@ func servePPP(c net.Conn, r *bufio.Reader) {
 			*code = 10
 			send(p)
 		}
+	}
+}
+
+// A script that nobody reads from any more keeps the program's output open, which must not hold up stopping it.
+func TestCiscoStopsWithScriptStuck(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "openconnect")
+	os.WriteFile(bin, []byte("#!/bin/sh\necho '{}' >&3\nhead -c 300000 /dev/zero >&3 &\nexec sleep 60\n"), 0755)
+	inEvent, release := make(chan bool), make(chan bool)
+	defer close(release)
+	c, err := startOpenconnect(bin, "", "", "", nil, func(*cisco, map[string]string) { inEvent <- true; <-release }, func(*cisco, string) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-inEvent // as when it waits for the engine's lock, which the one who stops it holds
+	stopped := make(chan bool)
+	go func() { c.stop(false); close(stopped) }()
+	select {
+	case <-stopped:
+	case <-time.After(10 * time.Second):
+		t.Fatal("still stopping")
 	}
 }

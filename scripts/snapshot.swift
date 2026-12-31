@@ -1,5 +1,5 @@
 // Renders the popover and the preset editor with sample data, for checking layout and for docs/. Run scripts/snapshot.sh.
-// The settings window is missing because macOS only draws its sidebar on a real screen.
+// The settings window itself is missing, because macOS only draws its sidebar on a real screen.
 import SwiftUI
 
 @main @MainActor struct Snapshot {
@@ -25,7 +25,30 @@ import SwiftUI
         precondition(GlobalProtect.answer { GlobalProtect.tag($0, in: "<!-- <saml-username>sam</saml-username><prelogin-cookie>abc=</prelogin-cookie> -->") }?.token == "abc=")
         precondition(["io.tailscale.ipn.macsys", "com.windscribe.client", "com.wireguard.macos", "net.mullvad.vpn"].allSatisfy(OtherVPNApps.matches))
         precondition(!["io.github.josthedude.Tailguard", "dev.warp.Warp-Stable", "com.cisco.webex.meetings"].contains(where: OtherVPNApps.matches))
+        // Which tools are shown
+        precondition(Tool.chosen(nil, used: []) == Tool.original && Tool.chosen(nil, used: [.warp]) == [.warp])
+        precondition(Tool.chosen([], used: [.warp]) == [] && Tool.chosen(["openvpn", "gone"], used: [.warp]) == [.openvpn])
+        var slot = Status()
+        slot.wireguard = true
+        precondition(slot.on == [.wireguard] && slot.down == [.wireguard])
+        slot.warpActive = true; slot.warp = true; slot.wireguardUp = true; slot.fullTunnel = true
+        precondition(slot.on == [.warp] && slot.used == [.warp] && slot.down == [] && slot.carrier == "Cloudflare WARP")
+        slot.state = "connected"
+        precondition(slot.detail == "Public traffic leaves through WARP. Privacy mode is off.")
+        slot.openvpn = true; slot.state = "partial"
+        precondition(slot.detail == "OpenVPN is not up. See below.")
+        precondition(Client.profileName(URL(filePath: "/x/sam@vpn.example.edu.ovpn"), .openvpn) == "sam-vpn.example.edu" && Client.profileName(URL(filePath: "/x/@@.ovpn"), .openvpn) == "Profile")
+        precondition(Client.profileName(URL(filePath: "/x/Cloudflare WARP.conf"), .wireguard) == "Cloudflare WARP (WireGuard)" && Client.profileName(URL(filePath: "/x/a.conf"), .warp) == "Cloudflare WARP")
+        precondition(Client.profileName(URL(filePath: "/x/Zu\u{0308}rich.conf"), .wireguard).unicodeScalars.count == 6) // accents as one character, which the helper takes
+        // What turning tools off does to internet traffic
+        var leaving = Status()
+        leaving.exitNode = "h"
+        precondition(leaving.warning(leaving: [.tailscale]).contains("normal connection") && leaving.warning(leaving: [.openvpn]).isEmpty)
+        leaving.privacy = true
+        precondition(leaving.warning(leaving: [.tailscale]).contains("block") && slot.warning(leaving: [.warp]).contains("normal connection"))
+        UserDefaults.standard.set(true, forKey: Telemetry.noticedKey) // this program has preferences of its own, not the app's
         let new = Client()
+        new.savedTools = nil
         (new.server, new.helper, new.status.version) = (nil, .ready, Client.bundledVersion)
         precondition(new.isNew)
         new.status.profiles = ["New York"]
@@ -33,6 +56,44 @@ import SwiftUI
         new.status.profiles = []; new.status.version = "0.1.0"
         precondition(!new.isNew)
         new.status.version = Client.bundledVersion
+        // What is there already is kept as the pick, and the original three once setup was closed without one
+        let defaults = UserDefaults.standard
+        defaults.set(false, forKey: "setupSeen")
+        new.keepTools()
+        precondition(new.savedTools == nil)
+        new.status.openvpnProfiles = [OpenVPNProfile(name: "homelab")]
+        new.keepTools()
+        new.status.openvpnProfiles = []
+        precondition(new.tools == [.openvpn])
+        new.savedTools = nil; new.status.version = "0.1.0"
+        defaults.set(true, forKey: "setupSeen")
+        new.keepTools()
+        precondition(new.savedTools == nil) // an old helper may not have said everything
+        new.status.version = Client.bundledVersion
+        new.keepTools()
+        precondition(Set(new.tools) == Tool.original)
+        new.savedTools = nil
+        // Setup: which tools have nothing left to do
+        precondition(!new.isSetUp(.tailscale) && !new.isSetUp(.wireguard))
+        new.status.wireguard = true; new.status.accounts = [Account(id: "1")]
+        precondition(!new.isSetUp(.tailscale) && !new.isSetUp(.wireguard))
+        new.status.accounts[0].login = "sam@example.com"; new.status.profiles = ["New York"]
+        precondition(new.isSetUp(.tailscale) && new.isSetUp(.wireguard))
+        new.status = Status(); new.status.version = Client.bundledVersion
+        var registered = Status()
+        registered.warp = true
+        precondition(registered.warpWorks && !Status().warpWorks) // imported, and still off
+        registered.warpActive = true; registered.wireguard = true
+        precondition(!registered.warpWorks)
+        registered.wireguardUp = true
+        precondition(registered.warpWorks)
+        // A good file after a bad one does not hide what was wrong
+        new.importing = ["bad.conf", "good.conf"]
+        new.imported("not a config")
+        precondition(new.busy)
+        new.imported(nil)
+        precondition(!new.busy && new.error == "bad.conf: not a config")
+        new.error = nil
         var up = Status()
         up.version = Client.bundledVersion
         up.state = "connected"
@@ -60,15 +121,44 @@ import SwiftUI
         for i in 0..<3 { second.devices[i].tailnet = "1" }
         var exit = up
         exit.wireguard = false; exit.wireguardUp = false; exit.exitNode = "h"; exit.exitUp = true
+        var warp = up
+        warp.warp = true; warp.warpActive = true
+        warp.openvpn = true; warp.openvpnUp = true; warp.openvpnIP = "10.8.0.6"; warp.openvpnActive = "homelab"
+        warp.openvpnProfiles = [OpenVPNProfile(name: "homelab", host: "vpn.example.org", login: true)]
+        var signing = warp
+        signing.tailscale = false; signing.cisco = false; signing.ciscoUp = false; signing.openvpnUp = false; signing.openvpnURL = "https://vpn.example.org/login"; signing.state = "partial"; signing.wireguard = false; signing.wireguardUp = false; signing.privacy = false; signing.privacyActive = false
+        var asking = signing
+        asking.openvpnURL = ""; asking.openvpnQuestion = "Enter your one-time code"
         let out = CommandLine.arguments[1]
         let editor = NSHostingView(rootView: PresetEditor(preset: CiscoPreset(name: "Example University", host: "vpn.example.edu", group: "Students", login: "login.example.edu"), isNew: false) { _ in }.background(Color(nsColor: .windowBackgroundColor)))
         editor.frame.size = editor.fittingSize
         save(editor, "\(out)/preset-editor.png")
+        let panes = Client()
+        panes.helper = .ready; panes.savedTools = ["warp", "openvpn"]; panes.status.version = Client.bundledVersion
+        panes.status.openvpnProfiles = [OpenVPNProfile(name: "homelab"), OpenVPNProfile(name: "Example University")]; panes.status.openvpnActive = "homelab"
+        for (name, pane, height) in [("tools", AnyView(ToolsPane(client: panes)), 420.0), ("warp", AnyView(WARPPane(client: panes)), 220), ("openvpn", AnyView(OpenVPNPane(client: panes)), 220), ("general", AnyView(GeneralPane(client: panes)), 900)] {
+            let view = NSHostingView(rootView: pane.formStyle(.grouped).background(Color(nsColor: .windowBackgroundColor)))
+            view.frame.size = NSSize(width: 500, height: height)
+            save(view, "\(out)/pane-\(name).png")
+        }
         app.applicationIconImage = NSImage(contentsOfFile: "Resources/AppIcon.icns")
         new.helper = .missing
-        for (name, page, kind) in [("welcome", Setup.Page.welcome, Setup.Kind?.none), ("helper", .helper, nil), ("pick", .pick, nil), ("login", .login, .tailscale), ("done", .done, .tailscale)] {
-            let view = NSHostingView(rootView: Setup(client: new, finish: {}, raise: {}, page: page, picked: kind))
-            view.appearance = NSAppearance(named: name == "pick" || name == "done" ? .darkAqua : .aqua)
+        let some: Set<Tool> = [.warp, .tailscale, .openvpn]
+        let all = Set(Tool.allCases)
+        var warpDown = Status(), tailscaleDown = Status(), halfway = Status()
+        warpDown.warp = true; warpDown.warpActive = true; warpDown.wireguard = true; warpDown.wireguardError = "the VPN server is not responding"
+        tailscaleDown.tailscale = true; tailscaleDown.tailscaleError = "tailscaled did not start: exit status 1"
+        halfway.warp = true; halfway.accounts = [Account(id: "1", login: "sam@example.com")]
+        let states = ["warp-failed": warpDown, "tailscale-failed": tailscaleDown, "done-warp-failed": warpDown, "openvpn": halfway]
+        for (name, page, picked, dark) in [("welcome", Setup.Page.welcome, Set<Tool>(), false), ("tools", .tools, some, false), ("tools-dark", .tools, some, true), ("tools-none", .tools, [], false),
+                                           ("helper", .helper, some, false), ("warp", .tool(.warp), some, false), ("tailscale", .tool(.tailscale), some, true), ("special", .tool(.special), [.special], false),
+                                           ("openvpn", .tool(.openvpn), some, false), ("done", .done, some, false), ("done-dark", .done, some, true),
+                                           ("warp-failed", .tool(.warp), some, false), ("tailscale-failed", .tool(.tailscale), some, false), ("done-warp-failed", .done, some, false),
+                                           ("done-1-sent", .done, [.warp], false), ("done-5-sent", .done, all, false), ("done-5-sent-dark", .done, all, true)] {
+            new.status = states[name] ?? Status()
+            new.savedTools = name.contains("-5-") ? Tool.allCases.map(\.rawValue) : name.contains("-1-") ? ["warp"] : nil
+            let view = NSHostingView(rootView: Setup(client: new, finish: {}, raise: {}, page: page, picked: picked, steps: Tool.allCases.filter(picked.contains), sentOpen: name.contains("sent")).environment(\.controlActiveState, .key))
+            view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             view.frame.size = view.fittingSize
             let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
             window.appearance = view.appearance
@@ -78,10 +168,14 @@ import SwiftUI
         }
         for (name, status, dark) in [("connected", up, false), ("connected-dark", up, true),
                                                ("blocked", blocked, true), ("first-run", fresh, false), ("devices", up, false),
-                                               ("adding-tailnet", adding, false), ("second-tailnet", second, false), ("exit-node", exit, false), ("update", up, false), ("fortinet", up, false)] {
+                                               ("adding-tailnet", adding, false), ("second-tailnet", second, false), ("exit-node", exit, false), ("update", up, false), ("fortinet", up, false),
+                                               ("all-tools", warp, false), ("all-tools-dark", warp, true), ("two-tools", signing, false), ("no-tools", Status(), false), ("question", asking, false), ("old-helper", Status(), false), ("stats-notice", up, false), ("stats-notice-dark", up, true)] {
             UserDefaults.standard.set(name == "devices" || name == "second-tailnet", forKey: "showDevices")
+            UserDefaults.standard.set(!name.hasPrefix("stats"), forKey: Telemetry.noticedKey)
             let client = Client()
+            client.savedTools = name.hasPrefix("all") ? Tool.allCases.map(\.rawValue) : name == "no-tools" ? [] : name == "two-tools" || name == "question" ? ["openvpn", "warp"] : nil
             client.status = status
+            client.status.version = Client.bundledVersion
             client.helper = .ready
             client.publicIP = "203.0.113.24"
             client.update = name == "update" ? "0.4.0-beta.10" : nil
@@ -89,7 +183,7 @@ import SwiftUI
             server.groups = ["Staff", "Students"]
             if name == "fortinet" { server = CiscoServer(host: "vpn.example.edu:10443", group: nil, type: .fortinet) }
             client.server = name == "first-run" ? nil : server
-            let view = NSHostingView(rootView: Popover(client: client).background(Color(nsColor: .windowBackgroundColor))
+            let view = NSHostingView(rootView: Popover(client: client).environment(\.controlActiveState, .key).background(Color(nsColor: .windowBackgroundColor))
                 .clipShape(.rect(cornerRadius: 14)))
             view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             view.frame.size = view.fittingSize
@@ -98,10 +192,17 @@ import SwiftUI
             window.isOpaque = false; window.backgroundColor = .clear
             window.contentView = view
             RunLoop.main.run(until: .now + 0.4)
-            client.status = status; client.helper = .ready; client.publicIP = "203.0.113.24"
+            client.status = status; client.status.version = name == "old-helper" ? "0.1.0" : Client.bundledVersion; client.helper = .ready; client.publicIP = "203.0.113.24"
             RunLoop.main.run(until: .now + 0.2)
             view.frame.size = view.fittingSize
             save(view, "\(out)/\(name).png")
+            if name == "stats-notice" { // gone once statistics are off
+                let height = view.fittingSize.height
+                defaults.set(false, forKey: Telemetry.key)
+                RunLoop.main.run(until: .now + 0.4)
+                precondition(view.fittingSize.height < height)
+                defaults.removeObject(forKey: Telemetry.key)
+            }
         }
     }
 

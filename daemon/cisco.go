@@ -41,6 +41,7 @@ var vpnKinds = map[string]string{"cisco": "anyconnect", "": "anyconnect", "globa
 // It runs every kind of VPN that is not WireGuard or Tailscale. Cisco was the first, and openconnect passes on all their settings under Cisco's names.
 type cisco struct {
 	cmd      *exec.Cmd
+	events   *os.File // where its script's settings arrive
 	proto    string
 	host     string // with its port, if that is not 443
 	endpoint netip.Addr
@@ -70,7 +71,7 @@ func startOpenconnect(bin, script, proto, token string, args []string, event fun
 		r.Close()
 		return nil, err
 	}
-	c := &cisco{cmd: cmd, done: make(chan struct{})}
+	c := &cisco{cmd: cmd, events: r, done: make(chan struct{})}
 	go func() {
 		defer r.Close()
 		for d := json.NewDecoder(r); ; {
@@ -92,6 +93,7 @@ func startOpenconnect(bin, script, proto, token string, args []string, event fun
 
 // stop ends openconnect. SIGHUP leaves the session on the server, so its token works again; SIGTERM logs it off.
 func (c *cisco) stop(keep bool) {
+	c.events.Close() // or its script, waiting for us to read, would keep done open for ever
 	sig := syscall.SIGTERM
 	if keep {
 		sig = syscall.SIGHUP
@@ -125,18 +127,24 @@ type ciscoNet struct {
 	routes  []netip.Prefix
 }
 
+// Each route is a command to run and each domain a file to write, while everything else waits.
+const maxPushed = 500
+
 // parseCisco refuses anything but a split tunnel, so public traffic is not handed to the server.
 // shortcut: IPv4 only, upgrade when a server sends IPv6 routes.
 func parseCisco(host string, env map[string]string) (n ciscoNet, err error) {
 	if n.addr, err = netip.ParseAddr(env["INTERNAL_IP4_ADDRESS"]); err != nil {
 		return n, errors.New("the server sent no address")
 	}
+	if n.addr == magicDNS || startsZero(n.addr) {
+		return n, errors.New("the server sent an address that is not allowed")
+	}
 	if n.mtu, err = intIn(env["INTERNAL_IP4_MTU"], 576, 1500); err != nil {
 		return n, errors.New("the server sent a bad MTU")
 	}
 	for _, s := range strings.Fields(env["INTERNAL_IP4_DNS"]) {
 		a, err := netip.ParseAddr(s)
-		if err != nil || cgnat.Contains(a) { // tailnet addresses, MagicDNS included, belong to tailscaled
+		if err != nil || startsZero(a) || cgnat.Contains(a) { // tailnet addresses, MagicDNS included, belong to tailscaled
 			return n, errors.New("the server sent a bad DNS server")
 		}
 		if a.Is4() { // openconnect lists IPv6 servers here too, and the tunnel cannot reach them
@@ -159,6 +167,9 @@ func parseCisco(host string, env map[string]string) (n ciscoNet, err error) {
 	}
 	public := 0
 	count, _ := strconv.Atoi(env["CISCO_SPLIT_INC"])
+	if max(count, len(n.domains), len(n.dns)) > maxPushed {
+		return n, errors.New("the server sent too many routes or domains")
+	}
 	for i := range count {
 		k := fmt.Sprintf("CISCO_SPLIT_INC_%d_", i)
 		p, err := netip.ParsePrefix(env[k+"ADDR"] + "/" + env[k+"MASKLEN"])
@@ -167,6 +178,9 @@ func parseCisco(host string, env map[string]string) (n ciscoNet, err error) {
 		}
 		if p.Bits() < 8 {
 			return n, errors.New("the VPN wants to carry all of your traffic, which Tailguard does not allow")
+		}
+		if startsZero(p.Addr()) {
+			return n, errors.New("the server sent a bad route")
 		}
 		if p.Overlaps(cgnat) {
 			log.Printf("cisco: skipped %s, it belongs to the tailnet", p)
@@ -186,6 +200,22 @@ func parseCisco(host string, env map[string]string) (n ciscoNet, err error) {
 			"If it has another group, try that")
 	}
 	return n, nil
+}
+
+// startsZero finds the addresses that macOS's route command reads as others: it takes 0.100.64.0/18 for 100.64.0.0/18.
+func startsZero(a netip.Addr) bool { return a.Is4() && a.As4()[0] == 0 }
+
+// checkAddress refuses this Mac an address that a tailnet already uses, because it would stop reaching that device.
+func (e *Engine) checkAddress(ip netip.Addr) error {
+	if !cgnat.Contains(ip) {
+		return nil // skips asking tailscaled
+	}
+	s, a := e.status(), ip.String()
+	if s.SelfIP == a || slices.ContainsFunc(s.Devices, func(d Device) bool { return d.IP == a }) ||
+		slices.ContainsFunc(s.Accounts, func(t Account) bool { return t.IP == a }) {
+		return errors.New("the server gave this Mac the address of a Tailscale device")
+	}
+	return nil
 }
 
 // apply sets up an interface. Resolver files start with mark, so only their owner removes them.
@@ -319,6 +349,9 @@ func (e *Engine) ciscoChanged(c *cisco, env map[string]string) {
 	case "connect":
 		n, err := parseCisco(strings.Split(c.host, ":")[0], env)
 		if err == nil {
+			err = e.checkAddress(n.addr)
+		}
+		if err == nil {
 			err = n.apply(ciscoTun, resolverMark)
 		}
 		if err != nil {
@@ -343,7 +376,7 @@ func (e *Engine) stopCisco(keep bool) {
 		e.cisco = nil
 		clearResolvers(resolverMark)
 		c.stop(keep) // destroys the interface, and its routes with it
-		run("/sbin/route", "-n", "delete", "-host", c.endpoint.String())
+		e.unroute(c.endpoint)
 		if keep {
 			e.kept = c
 		}
@@ -391,25 +424,51 @@ func (e *Engine) ciscoPath() (via path, to []string) {
 	return via, []string{via.gw}
 }
 
+// routeServer points the route to a VPN server the way public traffic goes, and says whether its connection has to move.
+func (e *Engine) routeServer(ip netip.Addr, old *path) bool {
+	via, to := e.ciscoPath()
+	shared := e.tun != nil && e.tun.endpoint == ip
+	if shared { // WireGuard's own route to it serves both. Through WireGuard, WireGuard would carry itself
+		via = path{tun: e.tun, gw: e.tun.gw, iface: e.tun.iface}
+	}
+	if via == *old {
+		return false
+	}
+	*old = via
+	if shared {
+		return true
+	}
+	run("/sbin/route", "-n", "delete", "-host", ip.String())
+	if via == (path{}) {
+		return false // offline
+	}
+	if _, err := run("/sbin/route", append([]string{"-n", "add", "-host", ip.String()}, to...)...); err != nil {
+		log.Printf("route to the VPN server: %v", err)
+	}
+	return true
+}
+
+// unroute removes the route to a VPN server, unless another VPN that is on uses the same one.
+func (e *Engine) unroute(ip netip.Addr) {
+	if e.tun != nil && e.tun.endpoint == ip || e.cisco != nil && e.cisco.endpoint == ip || e.ovpn != nil && e.ovpn.endpoint == ip {
+		return
+	}
+	run("/sbin/route", "-n", "delete", "-host", ip.String())
+}
+
+// rerouteServer makes the next check add the route to ip again, after WireGuard removed it.
+func (e *Engine) rerouteServer(ip netip.Addr) {
+	if e.cisco != nil && e.cisco.endpoint == ip {
+		e.cisco.via = path{}
+	}
+	if e.ovpn != nil && e.ovpn.endpoint == ip {
+		e.ovpn.via = path{}
+	}
+}
+
 // routeCisco keeps the VPN server reachable outside its own tunnel.
 func (e *Engine) routeCisco() {
-	if e.cisco == nil {
-		return
-	}
-	via, to := e.ciscoPath()
-	if via == e.cisco.via {
-		return
-	}
-	e.cisco.via = via
-	host := e.cisco.endpoint.String()
-	run("/sbin/route", "-n", "delete", "-host", host)
-	if via == (path{}) {
-		return // offline
-	}
-	if _, err := run("/sbin/route", append([]string{"-n", "add", "-host", host}, to...)...); err != nil {
-		log.Printf("cisco: %v", err)
-	}
-	if e.cisco.ip != "" {
+	if e.cisco != nil && e.routeServer(e.cisco.endpoint, &e.cisco.via) && e.cisco.ip != "" {
 		e.cisco.cmd.Process.Signal(syscall.SIGUSR2) // reconnect now rather than after a timeout
 	}
 }

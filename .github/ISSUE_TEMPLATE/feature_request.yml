@@ -4,7 +4,7 @@ labels: [enhancement]
 body:
   - type: markdown
     attributes:
-      value: Some things are [out of scope](https://github.com/JosTheDude/tailguard/blob/main/CONTRIBUTING.md), such as analytics and an auto-updater.
+      value: Some things are [out of scope](https://github.com/JosTheDude/tailguard/blob/main/CONTRIBUTING.md), such as an auto-updater.
   - type: textarea
     id: problem
     attributes:

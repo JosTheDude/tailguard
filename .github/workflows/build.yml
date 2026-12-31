@@ -21,13 +21,15 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: .cache
-          key: openconnect-${{ hashFiles('scripts/openconnect.sh') }}
+          key: vpn-programs-${{ hashFiles('scripts/openconnect.sh', 'scripts/openvpn.sh') }}
       - run: ./scripts/build.sh
-      - run: TAILSCALED="$PWD/build/Tailguard.app/Contents/MacOS/tailscaled" OPENCONNECT="$PWD/build/Tailguard.app/Contents/MacOS/openconnect" go test ./daemon -v
+      - run: TAILSCALED="$PWD/build/Tailguard.app/Contents/MacOS/tailscaled" OPENCONNECT="$PWD/build/Tailguard.app/Contents/MacOS/openconnect" OPENVPN="$PWD/build/Tailguard.app/Contents/MacOS/openvpn" go test ./daemon -v
       - uses: actions/upload-artifact@v4
         with:
           name: Tailguard
-          path: build/*.zip
+          path: |
+            build/*.zip
+            build/*.tar.gz
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
@@ -47,7 +49,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         # A tag with a hyphen, such as v0.4.0-beta.1, is a beta: never the latest release, so nobody is offered it as an update.
-        run: gh release create "$GITHUB_REF_NAME" build/*.zip --generate-notes ${{ contains(github.ref_name, '-') && '--prerelease --latest=false' || '' }}
+        run: gh release create "$GITHUB_REF_NAME" build/*.zip build/*.tar.gz --generate-notes ${{ contains(github.ref_name, '-') && '--prerelease --latest=false' || '' }}
       - name: Update Homebrew cask
         env:
           TAP_KEY: ${{ secrets.HOMEBREW_TAP_KEY }}

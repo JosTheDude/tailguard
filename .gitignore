@@ -2,3 +2,5 @@ build/
 .DS_Store
 *.conf
 .cache/
+.wrangler/
+node_modules/

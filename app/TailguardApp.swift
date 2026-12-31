@@ -90,7 +90,9 @@ struct TailguardApp: App {
 
     func windowWillClose(_: Notification) {
         setup = nil
+        client.forgetPendingLogin()
         if client.helper == .ready { UserDefaults.standard.set(true, forKey: "setupSeen") }
+        client.keepTools()
     }
 
     /// Opening the app again while it runs, which also helps when the menu bar icon is hidden.

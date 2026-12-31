@@ -21,6 +21,8 @@ A Network Extension that carries both tunnels would need an Apple-granted entitl
 | `tailguardd` | root, launchd | Only writer of routes, DNS and pf. Runs WireGuard in-process |
 | `tailscaled` | root, child of `tailguardd` | Upstream Tailscale, built with unused features left out |
 | `openconnect` | root, child of `tailguardd` | Upstream openconnect, built with only OpenSSL. Moves packets for the other VPN tunnel. The app also runs it, as the user, to sign in |
+| `openvpn` | root, child of `tailguardd` | Upstream OpenVPN, built with only OpenSSL and without plugins or compression. Moves packets for the OpenVPN tunnel |
+| `telemetry/` | Cloudflare Worker | Counts usage statistics. Not part of the app |
 
 The app and daemon exchange one JSON object per line over `/var/run/tailguard/tailguardd.sock`, which only the installing user can open. `daemon/server.go` is the whole interface.
 
@@ -28,10 +30,12 @@ The app and daemon exchange one JSON object per line over `/var/run/tailguard/ta
 
 - WireGuard, when the profile covers everything: `0.0.0.0/1`, `128.0.0.0/1`, `::/1` and `8000::/1` on `utun8471`. The real default route is untouched, which is how the engines find Wi-Fi or Ethernet.
 - WireGuard, when the profile lists only some networks: exactly those.
+- Cloudflare WARP is a WireGuard profile that covers everything, on the same interface. Only one of the two can be on.
 - The WireGuard server gets a host route through the physical gateway, so the tunnel never routes into itself.
 - `tailscaled` adds tailnet and approved subnet routes on `utun8472`. They are longer prefixes, so they beat the halves above.
 - An exit node: the same four halves, on `utun8472`. Only one of WireGuard and an exit node ever has them.
 - With a profile that covers everything, IPv6 always enters the tunnel. If the profile has no IPv6 it is dropped there, not sent around it.
+- OpenVPN: the VPN's own network and the ones the server sends, on `utun8470`. Its server is reached the same way as Special's, below.
 - Special (Cisco, Fortinet, etc.): the networks the server sends, on `utun8473`. The VPN server itself is reached through WireGuard or the exit node when one carries public traffic, so the session has the same address as the sign-in, and over the physical network otherwise.
 - Some providers, Windscribe included, also hand out `100.64.0.0/10` addresses. `tailscaled` notices and adds one route per peer instead of the whole range.
 
@@ -53,7 +57,7 @@ Making another tailnet the main one restarts both.
 
 A full-tunnel profile's resolver is published to the SystemConfiguration dynamic store as the default resolver. It is gone after a reboot and never touches saved settings. `tailscaled` adds `/etc/resolver` entries for tailnet names, which take priority. With an exit node it publishes a default resolver instead, and macOS ignores the search domain that comes with it, so `tailguardd` adds that domain in `/etc/resolver/search.tailguard`. The same file lists the domains of the other tailnets, so short names work in all of them, the main one first. A partial profile's resolver is only used for the domains in its `DNS` line.
 
-The other VPN server's resolvers get `/etc/resolver` entries too, for the domains it sends and its own domain. Each file starts with `# Added by Tailguard`, so only those are removed.
+The other VPN server's resolvers get `/etc/resolver` entries too, for the domains it sends and its own domain. Each file starts with `# Added by Tailguard`, so only those are removed. OpenVPN's are the same with `# Added by Tailguard for OpenVPN`, so turning one off leaves the other's alone. A public resolver from an OpenVPN server is ignored unless it is in one of the VPN's networks.
 
 A VPN server's own name has to be looked up before the tunnel exists. `tailguardd` asks 1.1.1.1, then 9.9.9.9, directly, and falls back to the last address that worked. That one lookup is visible to your network.
 
@@ -77,6 +81,28 @@ A session token is never written to disk, so an ended session needs a new sign-i
 
 `scripts/openconnect.sh` builds it from pinned sources, because Homebrew's needs 13 more libraries and loads plugins from user-writable folders, which a root process must not.
 
+## OpenVPN
+
+`tailguardd` reads an `.ovpn` file against a list of settings and writes a new config from it. Settings that make no difference here are dropped, and anything unknown is refused by name. The config goes to `openvpn` on standard input, so the keys never reach a second file.
+
+As with `openconnect`, the script is `tailguardd openvpn-event`, and `--route-noexec`, `--ifconfig-noexec` and `--dns-updown disable` keep `openvpn` from changing anything itself. The settings are put under Cisco's names and go through the same checks. `openvpn` only shares the newer `dns` option with its script when there is also an up script, so `/usr/bin/true` is one.
+
+Passwords, codes, questions and sign-in pages go over `openvpn`'s management socket, in a folder only root can open. `openvpn` quits when that closes, so it cannot outlive the daemon.
+
+It is started by hand like Special, and does not come back after the helper restarts.
+
+`scripts/openvpn.sh` builds it from pinned sources. It is GPLv2, so `build.sh` puts its source next to the zip and the release attaches both.
+
+## Cloudflare WARP
+
+`tailguardd` makes a key, registers it at `api.cloudflareclient.com` and turns the answer into the profile `Cloudflare WARP`, which goes through the same reader as an imported one. The app can also import a profile under that name. The API is not public. Cloudflare limits clients that don't look like its own app, and Tailguard does not pretend to be it, so a refusal is expected and shown.
+
+Deleting it removes the registration here first, then asks Cloudflare to. Uninstalling the helper does not ask.
+
+## Choosing tools
+
+The choice is only kept in the app's preferences (`tools`) and decides what is shown. The helper runs what is turned on and doesn't know about it, so the app shows any tool that is on.
+
 ## Privacy mode
 
 The rules live in the anchor `com.apple/250.Tailguard`, which the stock `/etc/pf.conf` already evaluates. pf is enabled with a reference-counted token, so releasing it never switches pf off for something else.
@@ -89,4 +115,4 @@ The block is loaded before any route changes and removed after. It survives a da
 
 - `tailscaled` state arrives over its notification bus.
 - Network changes and wake-ups arrive over a routing socket.
-- The tunnel is checked twice a second for up to 15 seconds while connecting, then once per handshake lifetime (three minutes).
+- The WireGuard or WARP tunnel is checked twice a second for up to 15 seconds while connecting, then once per handshake lifetime (three minutes).

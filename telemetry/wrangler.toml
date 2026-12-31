@@ -1,0 +1,11 @@
+name = "tailguard-stats"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+# No logs: they would hold each request's address and headers.
+[observability]
+enabled = false
+
+[[analytics_engine_datasets]]
+binding = "STATS"
+dataset = "tailguard_stats"

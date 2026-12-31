@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.0-beta.1 - Unreleased
+
+- Choose your tools. Setup starts with the ones you use, and the panel and Settings show only those. Change them in Settings > Tools.
+- Beta: Cloudflare WARP, in WireGuard's place. Cloudflare may refuse to sign up apps other than its own, so you can also import a WARP profile.
+- Beta: OpenVPN, next to everything else, with passwords, codes and web sign-in. Only tested against a stand-in server so far.
+- **Connected** now means that everything you turned on works, not that both WireGuard and Tailscale are on.
+- Usage statistics: Tailguard's version, your macOS version and the tools you chose, at most once a day and without an ID. They are on by default, you see them before anything is sent, and Settings > General turns them off.
+
 ## 0.4.0 - 2026-12-30
 
 Everything from the betas below. What's new since 0.3.1:

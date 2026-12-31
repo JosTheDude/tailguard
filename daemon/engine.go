@@ -135,6 +135,7 @@ func newEngine(publish func(Status)) *Engine {
 		e.cfg.OpenVPN = map[string]*ovpnProfile{}
 	}
 	e.cfg.fixTailnets()
+	e.cfg.fixWARP()
 	e.timer = time.AfterFunc(time.Hour, e.tick)
 	e.timer.Stop()
 	e.pfTimer = time.AfterFunc(time.Hour, func() {
@@ -311,7 +312,9 @@ func (e *Engine) open() error {
 	if err != nil {
 		return err
 	}
-	e.tun, err = openTunnel(p, ip)
+	if e.tun, err = openTunnel(p, ip); err != nil {
+		e.rerouteServer(ip)
+	}
 	return err
 }
 
@@ -550,28 +553,27 @@ func (e *Engine) tailnetStatus(s *Status) {
 	}
 }
 
-// overall reduces both tunnels to one word. It only trusts handshakes, tailscaled's own state and a live pf check.
+// overall reduces everything that is on to one word: people choose their own tools, so what is off does not count
+// against it. It only trusts handshakes, tailscaled's own state and a live pf check.
 func overall(s Status, retrying bool) string {
 	tsUp := s.TailscaleState == "Running"
 	switch {
+	case s.Privacy && !s.PrivacyActive:
+		return "partial" // nothing is blocked, whatever else works
 	case s.Privacy && !s.ExitUp && !(s.FullTunnel && (s.WireGuardUp || s.WireGuard && retrying)):
 		return "blocked"
+	case !s.WireGuard && !s.Tailscale && !s.Cisco && !s.OpenVPN:
+		return "off"
 	case s.WireGuard && !s.WireGuardUp && retrying:
 		return "reconnecting"
-	case s.ExitNode != "" && !s.ExitUp:
+	case s.WireGuard && !s.WireGuardUp, s.ExitNode != "" && !s.ExitUp,
+		s.Tailscale && !tsUp && s.TailscaleState != "Starting",
+		slices.ContainsFunc(s.Accounts, func(a Account) bool { return s.Tailscale && a.On && a.ID != s.Account && a.State != "Running" }):
 		return "partial"
-	case slices.ContainsFunc(s.Accounts, func(a Account) bool { return s.Tailscale && a.On && a.ID != s.Account && a.State != "Running" }):
-		return "partial"
-	case (s.WireGuardUp || s.ExitUp) && tsUp && (!s.Privacy || s.PrivacyActive):
-		return "connected"
-	case s.WireGuardUp || tsUp:
-		return "partial"
-	case s.Tailscale && s.TailscaleState == "Starting":
+	case s.Tailscale && !tsUp, s.Cisco && !s.CiscoUp, s.OpenVPN && !s.OpenVPNUp: // these two are only on while they connect or work
 		return "reconnecting"
-	case s.WireGuard || s.Tailscale || s.Cisco:
-		return "partial"
 	}
-	return "off"
+	return "connected"
 }
 
 func (e *Engine) diagnostics() string {
@@ -581,7 +583,7 @@ func (e *Engine) diagnostics() string {
 	for i := range s.Accounts {
 		s.Accounts[i].Tailnet, s.Accounts[i].Login, s.Accounts[i].IP = "", "", ""
 	}
-	s.Devices, s.Tailnet, s.LoginURL, s.SelfIP, s.ExitNode, s.Active, s.Profiles, s.OpenVPNProfiles, s.OpenVPNActive, s.OpenVPNURL = nil, "", "", "", "", "", nil, nil, "", ""
+	s.Devices, s.Tailnet, s.LoginURL, s.SelfIP, s.ExitNode, s.Active, s.Profiles, s.OpenVPNProfiles, s.OpenVPNActive, s.OpenVPNURL, s.OpenVPNQuestion = nil, "", "", "", "", "", nil, nil, "", "", ""
 	js, _ := json.MarshalIndent(s, "", "  ")
 	var b strings.Builder
 	fmt.Fprintf(&b, "Tailguard %s\n%s\n", version, js)

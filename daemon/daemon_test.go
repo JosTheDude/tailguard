@@ -123,22 +123,35 @@ func TestOverall(t *testing.T) {
 		s     Status
 	}{
 		{"off", true, Status{}},
-		{"blocked", true, Status{Privacy: true}},
-		{"blocked", false, Status{Privacy: true, WireGuard: true}},
-		{"blocked", true, Status{Privacy: true, Tailscale: true, TailscaleState: "Running"}},
-		{"reconnecting", true, Status{WireGuard: true, Privacy: true, FullTunnel: true}},
-		{"blocked", true, Status{WireGuard: true, Privacy: true}}, // a split tunnel never carries public traffic
+		{"blocked", true, Status{Privacy: true, PrivacyActive: true}},
+		{"partial", true, Status{Privacy: true}}, // pf is not working, so nothing is blocked
+		{"partial", true, Status{Privacy: true, WireGuard: true, WireGuardUp: true, FullTunnel: true}},
+		{"blocked", false, Status{Privacy: true, PrivacyActive: true, WireGuard: true}},
+		{"blocked", true, Status{Privacy: true, PrivacyActive: true, Tailscale: true, TailscaleState: "Running"}},
+		{"reconnecting", true, Status{WireGuard: true, Privacy: true, PrivacyActive: true, FullTunnel: true}},
+		{"blocked", true, Status{WireGuard: true, Privacy: true, PrivacyActive: true}}, // a split tunnel never carries public traffic
 		{"blocked", true, Status{WireGuard: true, WireGuardUp: true, Privacy: true, PrivacyActive: true, TailscaleState: "Running"}},
-		{"partial", true, Status{WireGuard: true, WireGuardUp: true}},
+		{"connected", true, Status{WireGuard: true, WireGuardUp: true}},
+		{"partial", false, Status{WireGuard: true}},
+		{"connected", true, Status{Tailscale: true, TailscaleState: "Running"}},
 		{"partial", true, Status{Tailscale: true, TailscaleState: "NeedsLogin"}},
-		{"partial", true, Status{Cisco: true, CiscoUp: true}},
-		{"connected", true, Status{WireGuardUp: true, TailscaleState: "Running"}},
+		{"partial", true, Status{WireGuard: true, WireGuardUp: true, Tailscale: true}}, // tailscaled does not start
+		{"reconnecting", true, Status{WireGuard: true, WireGuardUp: true, Tailscale: true, TailscaleState: "Starting"}},
+		{"reconnecting", true, Status{WireGuard: true, Tailscale: true, TailscaleState: "Running"}},
+		{"partial", true, Status{Tailscale: true, TailscaleState: "Running", Account: "1", Accounts: []Account{{ID: "1", On: true}, {ID: "2", On: true, State: "NeedsLogin"}}}},
+		{"connected", true, Status{Cisco: true, CiscoUp: true}},
+		{"reconnecting", true, Status{Cisco: true, WireGuard: true, WireGuardUp: true}},
+		{"connected", true, Status{OpenVPN: true, OpenVPNUp: true}},
+		{"reconnecting", true, Status{OpenVPN: true, Cisco: true, CiscoUp: true}},
+		{"partial", true, Status{OpenVPN: true, Tailscale: true, TailscaleState: "NeedsLogin"}},
+		{"blocked", true, Status{Privacy: true, PrivacyActive: true, OpenVPN: true, OpenVPNUp: true}}, // never carries public traffic
+		{"connected", true, Status{WireGuard: true, WireGuardUp: true, Tailscale: true, TailscaleState: "Running"}},
 		{"connected", true, Status{Tailscale: true, TailscaleState: "Running", ExitNode: "n", ExitUp: true}},
 		{"connected", true, Status{Tailscale: true, TailscaleState: "Running", ExitNode: "n", ExitUp: true, Privacy: true, PrivacyActive: true}},
 		{"blocked", true, Status{Tailscale: true, TailscaleState: "Running", ExitNode: "n", Privacy: true, PrivacyActive: true}}, // the exit node is offline
 		{"partial", true, Status{WireGuard: true, WireGuardUp: true, Tailscale: true, TailscaleState: "Running", ExitNode: "n"}},
-		{"partial", true, Status{WireGuardUp: true, TailscaleState: "Running", Privacy: true, FullTunnel: true}}, // pf check failed
-		{"connected", true, Status{WireGuardUp: true, TailscaleState: "Running", Privacy: true, PrivacyActive: true, FullTunnel: true}},
+		{"partial", true, Status{WireGuard: true, WireGuardUp: true, Privacy: true, FullTunnel: true}}, // pf check failed
+		{"connected", true, Status{WireGuard: true, WireGuardUp: true, Privacy: true, PrivacyActive: true, FullTunnel: true}},
 	} {
 		if got := overall(c.s, c.retry); got != c.want {
 			t.Errorf("got %s, want %s for %+v", got, c.want, c.s)

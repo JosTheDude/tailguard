@@ -96,6 +96,7 @@ func (s *Server) handle(c net.Conn, e *Engine) {
 		c.Close()
 	}()
 	sc := bufio.NewScanner(c)
+	sc.Buffer(nil, 1<<20) // a profile with its certificates can be larger than the usual 64 KB
 	for sc.Scan() {
 		var r Request
 		reply := Reply{}
@@ -185,9 +186,12 @@ func (e *Engine) do(r Request) error {
 		return e.change(func(c *Config) error {
 			switch r.Key {
 			case "wireguard":
+				if r.Value && c.Active == warpName && c.afterWARP() == "" {
+					return errors.New("import a WireGuard profile first")
+				}
 				c.WireGuard = r.Value
 				if r.Value {
-					c.leaveWARP()
+					e.leaveWARP()
 				}
 			case "tailscale":
 				c.Tailscale = r.Value
@@ -220,7 +224,7 @@ func (e *Engine) do(r Request) error {
 		}
 		return e.change(func(c *Config) error {
 			c.Profiles[r.Name] = p
-			if c.Active == "" || c.Active == r.Name {
+			if c.Active == "" && r.Name != warpName || c.Active == r.Name {
 				c.Active = r.Name
 				e.disconnect() // apply reconnects with the new keys
 			}
@@ -228,14 +232,21 @@ func (e *Engine) do(r Request) error {
 		})
 	case "profile":
 		return e.change(func(c *Config) error {
-			if c.Profiles[r.Name] == nil {
+			if c.Profiles[r.Name] == nil || r.Name == warpName {
 				return errors.New("no such profile")
+			}
+			if c.Active == warpName {
+				c.LastProfile = r.Name // for when WARP is turned off
+				return nil
 			}
 			c.Active = r.Name
 			e.disconnect()
 			return nil
 		})
 	case "delete":
+		if r.Name == warpName {
+			return e.deleteWARP() // there is a registration to end too
+		}
 		return e.change(func(c *Config) error {
 			if p := c.Profiles[r.Name]; p != nil {
 				delete(c.Endpoints, p.Host)
