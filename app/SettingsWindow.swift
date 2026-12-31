@@ -171,7 +171,7 @@ struct GeneralPane: View {
             Section("Usage statistics") {
                 Toggle(isOn: $shareStats) {
                     Text("Share usage statistics")
-                    Text("Once a day: the version, your macOS version and the tools you chose. No addresses, names or IDs.")
+                    Text("Anonymous statistics to collect basic usage data.")
                 }
                 .accessibilityLabel("Share usage statistics")
                 WhatIsSent(tools: client.tools)

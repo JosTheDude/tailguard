@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.0-beta.1 - Unreleased
+## 0.5.0-beta.1 - 2026-12-30
 
 - Choose your tools. Setup starts with the ones you use, and the panel and Settings show only those. Change them in Settings > Tools.
 - Beta: Cloudflare WARP, in WireGuard's place. Cloudflare may refuse to sign up apps other than its own, so you can also import a WARP profile.

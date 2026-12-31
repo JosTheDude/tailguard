@@ -283,7 +283,7 @@ struct Setup: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Toggle(isOn: $shareStats) {
                         Text("Share usage statistics").frame(maxWidth: .infinity, alignment: .leading)
-                        Text("Once a day: the version, your macOS version and the tools you chose. No addresses, names or IDs.")
+                        Text("Anonymous statistics to collect basic usage data.")
                             .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                     .toggleStyle(.switch).controlSize(.small).accessibilityLabel("Share usage statistics")
