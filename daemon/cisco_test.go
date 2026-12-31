@@ -85,6 +85,7 @@ func standIn(t *testing.T, handler http.HandlerFunc) (bin, script string, args [
 	tlsOnly := httptest.NewTLSServer(nil) // for its certificate
 	tlsOnly.Close()
 	srv.Listener = hostless{tls.NewListener(srv.Listener, &tls.Config{Certificates: tlsOnly.TLS.Certificates, NextProtos: []string{"http/1.1"}})}
+	srv.Config.SetKeepAlivesEnabled(false) // on a reused connection, the server can have read the first byte that hostless looks for
 	srv.Start()
 	t.Cleanup(srv.Close)
 
